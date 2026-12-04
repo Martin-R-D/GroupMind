@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { chatFolder } from "./chat-folder.ts";
 import type { Provider, ProviderEvent } from "./provider.ts";
 
 /**
@@ -22,13 +22,11 @@ export class ChatSessions {
     prompt: string,
     signal?: AbortSignal,
   ): AsyncGenerator<ProviderEvent> {
-    // Hashed so that any ID is a valid folder name, also on case-insensitive file systems
-    const key = createHash("sha256").update(JSON.stringify([userId, chatId])).digest("hex");
-    if (this.running.has(key)) throw new Error("This chat is already waiting for an answer");
-    this.running.add(key);
+    const cwd = chatFolder(this.dataDir, userId, chatId);
+    if (this.running.has(cwd)) throw new Error("This chat is already waiting for an answer");
+    this.running.add(cwd);
 
     try {
-      const cwd = join(this.dataDir, key);
       const sessionFile = join(cwd, `${provider.name}.session`);
       await mkdir(cwd, { recursive: true });
 
@@ -42,7 +40,7 @@ export class ChatSessions {
         yield event;
       }
     } finally {
-      this.running.delete(key);
+      this.running.delete(cwd);
     }
   }
 }

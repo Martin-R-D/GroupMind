@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import spawn from "cross-spawn";
+import { readJsonLines } from "./json-lines.ts";
 import type { ErrorKind, ProviderEvent } from "./provider.ts";
 
 // Passed as a command-line argument, so keep it on one line without shell characters.
@@ -47,17 +48,8 @@ export class CliProcess {
     this.child.stdin!.end();
   }
 
-  // Not node:readline, which also splits on U+2028/U+2029 - both are valid inside JSON strings.
-  async *lines(): AsyncGenerator<any> {
-    const stdout = this.child.stdout!.setEncoding("utf8");
-    let buffer = "";
-    for await (const chunk of stdout) {
-      buffer += chunk;
-      const lines = buffer.split("\n");
-      buffer = lines.pop()!;
-      for (const line of lines) yield* parseJson(line);
-    }
-    yield* parseJson(buffer);
+  lines(): AsyncGenerator<any> {
+    return readJsonLines(this.child.stdout!);
   }
 
   kill(): void {
@@ -99,13 +91,4 @@ function classifyError(message: string): ErrorKind {
   if (/not logged in|\/login|401 unauthorized|authenticat/i.test(message)) return "not_logged_in";
   if (/(usage|session|weekly|hour) limit|hit your .*limit/i.test(message)) return "limit_reached";
   return "failed";
-}
-
-function* parseJson(line: string): Generator<any> {
-  if (!line.startsWith("{")) return; // CLIs sometimes print plain-text warnings
-  try {
-    yield JSON.parse(line);
-  } catch {
-    // Truncated line from a killed process
-  }
 }

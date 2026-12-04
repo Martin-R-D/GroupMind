@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -8,27 +8,13 @@ import { ClaudeProvider } from "../src/claude-provider.ts";
 import { SYSTEM_PROMPT } from "../src/cli-process.ts";
 import { CodexProvider } from "../src/codex-provider.ts";
 import type { ProviderEvent } from "../src/provider.ts";
+import { launcher } from "./launcher.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "groupmind bridge-")); // the space is intentional
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
 
-// The same kind of launcher npm creates: a .cmd shim on Windows, a shell script elsewhere
-const windows = process.platform === "win32";
-function launcher(script: string): string {
-  const target = join(import.meta.dirname, script);
-  const command = join(dir, windows ? `${script}.cmd` : script);
-  writeFileSync(
-    command,
-    windows
-      ? `@"${process.execPath}" "${target}" %*\r\n`
-      : `#!/bin/sh\nexec "${process.execPath}" "${target}" "$@"\n`,
-  );
-  chmodSync(command, 0o755);
-  return command;
-}
-
-const claude = new ClaudeProvider(launcher("fake-cli.mjs"));
-const codex = new CodexProvider(launcher("fake-codex.mjs"));
+const claude = new ClaudeProvider(launcher(dir, "fake-cli.mjs"));
+const codex = new CodexProvider(launcher(dir, "fake-codex.mjs"));
 
 const claudeInit = (id: string) => ({ type: "system", subtype: "init", session_id: id });
 const claudeText = (text: string) => ({
