@@ -102,19 +102,23 @@ test("claude treats commands and file mentions as plain text", async () => {
 
 test("models are listed as the CLI offers them", async () => {
   assert.deepEqual(await claude.listModels(dir), [
-    { id: "small", label: "SMALL", description: "About small", isDefault: false },
-    { id: "big", label: "BIG", description: "About big", isDefault: true },
+    { id: "small", label: "SMALL", description: "About small", isDefault: false, efforts: [] },
+    { id: "big", label: "BIG", description: "About big", isDefault: true, efforts: ["low", "high"] },
   ]);
-  assert.deepEqual((await codex.listModels(dir)).map((m) => [m.id, !!m.isDefault]), [["other", false], ["default-model", true]]);
+  assert.deepEqual((await codex.listModels(dir)).map((m) => [m.id, !!m.isDefault, m.efforts]), [
+    ["other", false, []],
+    ["default-model", true, ["medium", "high"]],
+  ]);
   await assert.rejects(new ClaudeProvider("groupmind-no-such-cli").listModels(dir));
   await assert.rejects(new CodexProvider("groupmind-no-such-cli").listModels(dir));
 });
 
-test("the chosen model is used, also when a chat continues", async () => {
+test("the chosen model and effort are used, also when a chat continues", async () => {
   const script = JSON.stringify({ lines: [claudeInit("s1"), claudeText("$ARGS"), claudeDone] });
-  const claudeEvents = await collect(claude.send(script, { cwd: dir, sessionId: "s1", model: "small" }));
+  const claudeEvents = await collect(claude.send(script, { cwd: dir, sessionId: "s1", model: "big", effort: "high" }));
   const args = JSON.parse((claudeEvents[1] as { text: string }).text);
-  assert.equal(args[args.indexOf("--model") + 1], "small");
+  assert.equal(args[args.indexOf("--model") + 1], "big");
+  assert.equal(args[args.indexOf("--effort") + 1], "high");
   assert.deepEqual(args.slice(-2), ["--resume", "s1"]);
 
   const codexScript = JSON.stringify({ deltas: [["m1", "$REQUESTS"]] });
@@ -122,6 +126,10 @@ test("the chosen model is used, also when a chat continues", async () => {
   const requests = JSON.parse((codexEvents[1] as { text: string }).text);
   const { params } = requests.find((r: any) => r.method === "thread/resume");
   assert.deepEqual([params.model, params.config.model_reasoning_effort], ["other", "low"]);
+
+  const highEvents = await collect(codex.send(codexScript, { cwd: dir, effort: "high" }));
+  const start = JSON.parse((highEvents[1] as { text: string }).text).find((r: any) => r.method === "thread/start");
+  assert.equal(start.params.config.model_reasoning_effort, "high");
 });
 
 test("claude failures become typed errors", async () => {

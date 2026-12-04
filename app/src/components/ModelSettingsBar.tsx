@@ -7,6 +7,17 @@ interface Props {
   onChange: (settings: ModelSettings) => void;
 }
 
+// An unknown level from a newer CLI is shown as it is
+const EFFORT_LABELS: Record<string, string> = {
+  low: "Low effort",
+  medium: "Medium effort",
+  high: "High effort",
+  xhigh: "Extra high effort",
+  max: "Max effort",
+};
+const effortLabel = (effort: string) => EFFORT_LABELS[effort] ?? `${effort} effort`;
+const DEFAULT_EFFORT = { id: "default", label: "Default effort" };
+
 /** Applies to the next message. Hidden until the AI has told which models it offers. */
 export function ModelSettingsBar({ models, settings, onChange }: Props) {
   const model = models.find((option) => (settings.model ? option.id === settings.model : option.isDefault));
@@ -19,8 +30,22 @@ export function ModelSettingsBar({ models, settings, onChange }: Props) {
         current={model?.label ?? settings.model ?? "Default model"}
         value={model?.id ?? ""}
         options={models}
-        onChange={(id) => onChange({ model: id })}
+        onChange={(id) => {
+          // Keep the effort if the new model has that level too
+          const efforts = models.find((option) => option.id === id)!.efforts;
+          const effort = settings.effort && efforts.includes(settings.effort) ? settings.effort : undefined;
+          onChange({ model: id, effort });
+        }}
       />
+      {model && model.efforts.length > 0 && (
+        <PickerMenu
+          name="Effort"
+          current={settings.effort ? effortLabel(settings.effort) : DEFAULT_EFFORT.label}
+          value={settings.effort ?? DEFAULT_EFFORT.id}
+          options={[DEFAULT_EFFORT, ...model.efforts.map((id) => ({ id, label: effortLabel(id) }))]}
+          onChange={(id) => onChange({ model: settings.model, effort: id === DEFAULT_EFFORT.id ? undefined : id })}
+        />
+      )}
     </div>
   );
 }

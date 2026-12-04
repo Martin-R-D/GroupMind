@@ -27,11 +27,14 @@ export interface ModelOption {
   description: string;
   /** Used when no model is chosen. */
   isDefault: boolean;
+  /** Effort levels from lowest to highest. Empty if the model has none. */
+  efforts: string[];
 }
 
 /** Choices of the person for one chat. The account's defaults are used for anything omitted. */
 export interface ModelSettings {
   model?: string;
+  effort?: string;
 }
 
 export interface SendOptions extends ModelSettings {

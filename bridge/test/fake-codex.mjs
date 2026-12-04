@@ -28,10 +28,11 @@ const handlers = {
   initialize: () => ({}),
   "model/list": () => ({
     data: [
-      { model: "other", displayName: "Other", description: "About other", defaultReasoningEffort: "low" },
+      { model: "other", displayName: "Other", description: "About other", defaultReasoningEffort: "low", supportedReasoningEfforts: [] },
       {
         model: "default-model", displayName: "Default", description: "About default", isDefault: true,
         defaultReasoningEffort: "medium",
+        supportedReasoningEfforts: [{ reasoningEffort: "medium" }, { reasoningEffort: "high" }],
       },
       { model: "secret", hidden: true },
     ],

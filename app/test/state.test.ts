@@ -47,11 +47,11 @@ test("only one empty chat exists, and it keeps the last used AI", () => {
   assert.equal(again.activeId, "b");
 });
 
-test("a new chat keeps the chosen model, another AI starts with its default", () => {
-  const chosen = run([{ type: "setModelSettings", chatId: "a", settings: { model: "haiku" } }, ask("a", "1"), { type: "newChat", id: "b" }]);
-  assert.equal(chat(chosen, "b").model, "haiku");
+test("a new chat keeps the chosen model and effort, another AI starts with its defaults", () => {
+  const chosen = run([{ type: "setModelSettings", chatId: "a", settings: { model: "haiku", effort: "low" } }, ask("a", "1"), { type: "newChat", id: "b" }]);
+  assert.deepEqual([chat(chosen, "b").model, chat(chosen, "b").effort], ["haiku", "low"]);
   const switched = run([{ type: "setProvider", chatId: "b", provider: "codex" }], chosen);
-  assert.deepEqual([chat(switched, "b").provider, chat(switched, "b").model], ["codex", undefined]);
+  assert.deepEqual([chat(switched, "b").provider, chat(switched, "b").model, chat(switched, "b").effort], ["codex", undefined, undefined]);
   assert.equal(chat(switched, "a").model, "haiku");
 });
 
@@ -72,7 +72,8 @@ test("chats are saved when asked, answered or renamed, but not for every piece",
   const done = run([events("1", { type: "message.done", fullText: "Hi", usage: {} })], streaming);
   const renamed = run([{ type: "rename", chatId: "a", title: "New" }], done);
   const otherModel = run([{ type: "setModelSettings", chatId: "a", settings: { model: "haiku" } }], renamed);
-  const keys = [asked, streaming, done, renamed, otherModel].map((s) => saveKey(chat(s, "a")));
+  const otherEffort = run([{ type: "setModelSettings", chatId: "a", settings: { effort: "low" } }], otherModel);
+  const keys = [asked, streaming, done, renamed, otherModel, otherEffort].map((s) => saveKey(chat(s, "a")));
   assert.equal(keys[0], keys[1]);
-  assert.equal(new Set(keys).size, 4);
+  assert.equal(new Set(keys).size, 5);
 });

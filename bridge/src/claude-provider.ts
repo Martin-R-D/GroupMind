@@ -20,9 +20,10 @@ export class ClaudeProvider extends CliProvider {
     super(command);
   }
 
-  protected buildArgs({ model }: ModelSettings, sessionId?: string): string[] {
+  protected buildArgs({ model, effort }: ModelSettings, sessionId?: string): string[] {
     const args = [...BASE_ARGS, "--include-partial-messages", "--system-prompt", SYSTEM_PROMPT];
     if (model) args.push("--model", model);
+    if (effort) args.push("--effort", effort);
     if (sessionId) args.push("--resume", sessionId);
     return args;
   }
@@ -94,5 +95,6 @@ function toModelOptions(models: any[]): ModelOption[] {
     label: model.displayName,
     description: model.description,
     isDefault: model === (defaultModel ?? fallback),
+    efforts: model.supportedEffortLevels ?? [],
   }));
 }

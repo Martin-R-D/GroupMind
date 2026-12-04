@@ -28,7 +28,7 @@ const draft = (id: string, provider: ProviderName = "claude", settings: ModelSet
   id, provider, ...settings, title: "New chat", updatedAt: 0, exchanges: [],
 });
 
-export const modelSettings = ({ model }: Chat): ModelSettings => ({ model });
+export const modelSettings = ({ model, effort }: Chat): ModelSettings => ({ model, effort });
 
 export const initialState = (draftId: string): State => ({
   loaded: false,

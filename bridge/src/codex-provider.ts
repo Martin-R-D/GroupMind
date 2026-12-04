@@ -125,6 +125,7 @@ export class CodexProvider implements Provider {
           label: model.displayName,
           description: model.description,
           isDefault: model.isDefault,
+          efforts: model.supportedReasoningEfforts.map((effort: any) => effort.reasoningEffort),
         }));
     } finally {
       cli.kill();
@@ -159,7 +160,7 @@ async function chatSettings(rpc: JsonRpcClient, cwd: string, choices: ModelSetti
     approvalPolicy: "never",
     developerInstructions: SYSTEM_PROMPT,
     config: {
-      model_reasoning_effort: model?.defaultReasoningEffort,
+      model_reasoning_effort: choices.effort ?? model?.defaultReasoningEffort,
       web_search: "disabled",
       project_doc_max_bytes: 0,
       features: Object.fromEntries(DISABLED_FEATURES.map((feature) => [feature, false])),
