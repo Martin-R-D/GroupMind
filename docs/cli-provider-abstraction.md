@@ -1,32 +1,44 @@
 # CLI Provider Abstraction
 
-Plan for build steps 1-2: one abstraction for CLI streaming and prompting, with Claude Code and Codex built on top of it.
+Build steps 1-2 without the UI: one abstraction for CLI streaming and prompting, with Claude Code and Codex built on top of it. The code is in `bridge/`.
 
 ## Abstraction
 
-- **Provider interface** - what the UI depends on: `send(prompt, sessionId?)` returns a stream of common events, `cancel()` stops it.
+- **Provider interface** (`provider.ts`) - what the UI depends on: `send(prompt, { cwd, sessionId?, signal? })` returns a stream of common events. Aborting the signal cancels the answer.
 - **Common events** - `session.started`, `text.delta`, `message.done`, `error`.
-- **CLI base class** (template method) - shared logic: spawn the process, buffer stdout lines, parse JSON, handle stderr and exit code, kill on cancel. Subclasses fill in three hooks:
-  - `buildArgs(prompt, sessionId)` - CLI flags
+- **CLI base class** (`cli-provider.ts`) - shared logic: spawn the process, send the prompt through stdin, split stdout into JSON lines, classify errors, kill on cancel. Subclasses fill in two hooks:
+  - `buildArgs(sessionId)` - CLI flags
   - `parseLine(json)` - CLI event to common events
-  - `buildPrompt(...)` - prompt format, identical for all providers
+- **Chat sessions** (`chat-sessions.ts`) - one saved session and folder per user, chat and provider. Sessions are always resumed by exact ID, one answer at a time per chat.
+
+The CLI is found on `PATH`, or through an explicit path. API keys are removed from its environment, so it always uses the person's plan.
 
 ## Implementations
 
-**ClaudeProvider (step 1)**
-- `claude -p --output-format stream-json --verbose --include-partial-messages`, tools disabled, `--resume <session_id>`.
-- `text_delta` becomes `text.delta`; `result` becomes `message.done`.
-- Token-level streaming.
+**ClaudeProvider**
+- `claude -p --output-format stream-json --include-partial-messages`, `--resume <session_id>`.
+- Tools, MCP servers, skills, `CLAUDE.md` and user settings are off.
+- Streams text as it is generated.
 
-**CodexProvider (step 2)**
-- `codex exec --json`, read-only sandbox, `codex exec resume <thread_id>`.
-- `agent_message` item becomes a chunk; `turn.completed` becomes `message.done`.
-- Chunk-level streaming (to verify against the installed CLI). `codex app-server` would give real deltas but would implement the interface directly, not the base class.
+**CodexProvider**
+- `codex exec --json`, `codex exec resume <thread_id>`.
+- Read-only sandbox; shell, web search, plugins and user config are off.
+- Streams whole messages. `codex app-server` would give real deltas, but would implement the interface directly, not the base class.
 
 ## Rule
 
 The abstraction must not assume token deltas. A provider without them emits one `text.delta` with the whole message.
 
-## Testing
+## Try it
 
-A fake CLI that prints scripted JSON lines, to test the base class without the real CLIs.
+Needs Node.js 22.18+ and a logged-in `claude` or `codex`.
+
+```
+cd bridge
+npm install
+npm test
+npm run chat -- claude
+npm run chat -- codex
+```
+
+The tests use a fake CLI that prints scripted JSON lines.
