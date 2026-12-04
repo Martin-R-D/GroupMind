@@ -1,6 +1,6 @@
 # CLI Provider Abstraction
 
-Build steps 1-2 without the UI: one abstraction for CLI streaming and prompting, with Claude Code and Codex built on top of it. The code is in `bridge/`.
+Build steps 1-2: one abstraction for CLI streaming and prompting, with Claude Code and Codex built on top of it. The code is in `bridge/`.
 
 ## Abstraction
 
@@ -13,6 +13,8 @@ Build steps 1-2 without the UI: one abstraction for CLI streaming and prompting,
 - **Chat sessions** (`chat-sessions.ts`) - one saved session and folder per user, chat and provider. Sessions are always resumed by exact ID, one answer at a time per chat.
 
 The CLI is found on `PATH`, or through an explicit path. API keys are removed from its environment, so it always uses the person's plan.
+
+The desktop app in `app/` starts `main.ts` and talks to it in JSON lines, see `protocol.ts`.
 
 ## Implementations
 
