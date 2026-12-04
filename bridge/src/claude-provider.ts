@@ -26,7 +26,16 @@ export class ClaudeProvider extends CliProvider {
   }
 
   protected override extraEnv(): Record<string, string> {
-    return { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
+    return {
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      // Otherwise "@path" in a message reads that local file, even with all tools off
+      CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
+    };
+  }
+
+  // A leading "/" would be run as a command instead of being answered
+  protected override formatPrompt(prompt: string): string {
+    return prompt.startsWith("/") ? "\n" + prompt : prompt;
   }
 
   protected parseLine(line: any): CliEvent[] {

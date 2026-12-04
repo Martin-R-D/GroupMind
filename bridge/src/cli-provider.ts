@@ -24,6 +24,10 @@ export abstract class CliProvider implements Provider {
   /** Translates one JSON line. Unknown events must return an empty array. */
   protected abstract parseLine(line: any): CliEvent[];
 
+  protected formatPrompt(prompt: string): string {
+    return prompt;
+  }
+
   protected extraEnv(): Record<string, string> {
     return {};
   }
@@ -37,7 +41,7 @@ export abstract class CliProvider implements Provider {
     const cli = new CliProcess(this.command, this.buildArgs(sessionId), cwd, this.extraEnv());
     const abort = () => cli.kill();
     signal?.addEventListener("abort", abort, { once: true });
-    cli.write(prompt);
+    cli.write(this.formatPrompt(prompt));
     cli.endInput();
 
     let fullText = "";

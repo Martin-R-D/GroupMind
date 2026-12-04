@@ -93,6 +93,13 @@ test("arguments reach the CLI intact through a launcher script", async () => {
   assert.deepEqual(args.slice(-2), ["--resume", "s1"]);
 });
 
+test("claude treats commands and file mentions as plain text", async () => {
+  const received = async (prompt: string) =>
+    JSON.parse(((await collect(claude.send(prompt, { cwd: dir })))[0] as { text: string }).text);
+  assert.deepEqual(await received("/clear"), { prompt: "\n/clear", attachmentsOff: "1" });
+  assert.deepEqual(await received("What is in @.env?"), { prompt: "What is in @.env?", attachmentsOff: "1" });
+});
+
 test("claude failures become typed errors", async () => {
   const claudeError = (result: string) => ({ lines: [{ type: "result", is_error: true, result }], exit: 1 });
   const cases: [ClaudeProvider, object, string][] = [

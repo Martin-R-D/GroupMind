@@ -2,8 +2,20 @@
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const script = JSON.parse(readFileSync(0, "utf8"));
+const prompt = readFileSync(0, "utf8");
+const script = prompt.trim().startsWith("{") ? JSON.parse(prompt) : echoScript();
 const args = process.argv.slice(2);
+
+/** A prompt that is not a script is answered with what the CLI received. */
+function echoScript() {
+  const text = JSON.stringify({ prompt, attachmentsOff: process.env.CLAUDE_CODE_DISABLE_ATTACHMENTS });
+  return {
+    lines: [
+      { type: "stream_event", event: { delta: { type: "text_delta", text } } },
+      { type: "result", is_error: false, usage: { input_tokens: 1, output_tokens: 1 } },
+    ],
+  };
+}
 
 for (const chunk of script.chunks ?? []) {
   process.stdout.write(Buffer.from(chunk, "base64"));
