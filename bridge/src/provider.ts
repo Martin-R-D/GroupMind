@@ -8,7 +8,7 @@ export type ErrorKind =
   | "cancelled"
   | "failed";
 
-/** As reported by the CLI. Codex counts the whole session so far, Claude only this answer. */
+/** Tokens used by this answer. */
 export interface Usage {
   inputTokens: number;
   outputTokens: number;

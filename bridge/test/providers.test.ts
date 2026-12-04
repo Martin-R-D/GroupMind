@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { ChatSessions } from "../src/chat-sessions.ts";
 import { ClaudeProvider } from "../src/claude-provider.ts";
-import { SYSTEM_PROMPT } from "../src/cli-provider.ts";
+import { SYSTEM_PROMPT } from "../src/cli-process.ts";
 import { CodexProvider } from "../src/codex-provider.ts";
 import type { ProviderEvent } from "../src/provider.ts";
 
@@ -13,19 +13,22 @@ const dir = mkdtempSync(join(tmpdir(), "groupmind bridge-")); // the space is in
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
 
 // The same kind of launcher npm creates: a .cmd shim on Windows, a shell script elsewhere
-const fakeCli = join(import.meta.dirname, "fake-cli.mjs");
 const windows = process.platform === "win32";
-const command = join(dir, windows ? "fake.cmd" : "fake");
-writeFileSync(
-  command,
-  windows
-    ? `@"${process.execPath}" "${fakeCli}" %*\r\n`
-    : `#!/bin/sh\nexec "${process.execPath}" "${fakeCli}" "$@"\n`,
-);
-chmodSync(command, 0o755);
+function launcher(script: string): string {
+  const target = join(import.meta.dirname, script);
+  const command = join(dir, windows ? `${script}.cmd` : script);
+  writeFileSync(
+    command,
+    windows
+      ? `@"${process.execPath}" "${target}" %*\r\n`
+      : `#!/bin/sh\nexec "${process.execPath}" "${target}" "$@"\n`,
+  );
+  chmodSync(command, 0o755);
+  return command;
+}
 
-const claude = new ClaudeProvider(command);
-const codex = new CodexProvider(command);
+const claude = new ClaudeProvider(launcher("fake-cli.mjs"));
+const codex = new CodexProvider(launcher("fake-codex.mjs"));
 
 const claudeInit = (id: string) => ({ type: "system", subtype: "init", session_id: id });
 const claudeText = (text: string) => ({
@@ -57,20 +60,33 @@ test("claude streams text deltas and ignores unknown events", async () => {
   ]);
 });
 
-test("codex streams whole messages and ignores retries", async () => {
-  const lines = [
-    { type: "thread.started", thread_id: "t1" },
-    { type: "error", message: "Reconnecting... 1/5" },
-    { type: "item.completed", item: { type: "agent_message", text: "Hello" } },
-    { type: "item.completed", item: { type: "agent_message", text: "Bye" } },
-    { type: "turn.completed", usage: { input_tokens: 20, output_tokens: 3 } },
-  ];
-  assert.deepEqual(await run(codex, { lines }), [
-    { type: "session.started", sessionId: "t1" },
-    { type: "text.delta", text: "Hello" },
+test("codex streams text deltas and separates messages", async () => {
+  const deltas = [["m1", "Hel"], ["m1", "lo"], ["m2", "Bye"]];
+  assert.deepEqual(await run(codex, { deltas, usage: [[20, 3], [30, 4]] }, "t-7"), [
+    { type: "session.started", sessionId: "t-7" },
+    { type: "text.delta", text: "Hel" },
+    { type: "text.delta", text: "lo" },
     { type: "text.delta", text: "\n\nBye" },
-    { type: "message.done", fullText: "Hello\n\nBye", usage: { inputTokens: 20, outputTokens: 3 } },
+    { type: "message.done", fullText: "Hello\n\nBye", usage: { inputTokens: 50, outputTokens: 7 } },
   ]);
+});
+
+test("codex runs without tools and without the user's own config", async () => {
+  for (const sessionId of [undefined, "t-7"]) {
+    const events = await run(codex, { deltas: [["m1", "$REQUESTS"]] }, sessionId);
+    const requests = JSON.parse((events[1] as { text: string }).text);
+    const params = (method: string) => requests.find((r: any) => r.method === method)?.params;
+
+    const thread = params(sessionId ? "thread/resume" : "thread/start");
+    assert.equal(thread.threadId, sessionId);
+    assert.equal(thread.model, "default-model");
+    assert.equal(thread.sandbox, "read-only");
+    assert.equal(thread.approvalPolicy, "never");
+    assert.equal(thread.config.features.shell_tool, false);
+    assert.deepEqual(thread.config.mcp_servers, { personal: { enabled: false } });
+    assert.deepEqual(params("turn/start").environments, []);
+    assert.ok(requests.some((r: any) => r.id === "approval" && r.error));
+  }
 });
 
 test("output split inside lines and characters is reassembled", async () => {
@@ -84,33 +100,20 @@ test("output split inside lines and characters is reassembled", async () => {
 });
 
 test("arguments reach the CLI intact through a launcher script", async () => {
-  const claudeEvents = await run(claude, { lines: [claudeInit("s1"), claudeText("$ARGS"), claudeDone] }, "s1");
-  const claudeArgs = JSON.parse((claudeEvents[1] as { text: string }).text);
-  assert.equal(claudeArgs[claudeArgs.indexOf("--tools") + 1], "");
-  assert.equal(claudeArgs[claudeArgs.indexOf("--system-prompt") + 1], SYSTEM_PROMPT);
-  assert.deepEqual(claudeArgs.slice(-2), ["--resume", "s1"]);
-
-  const lines = [
-    { type: "item.completed", item: { type: "agent_message", text: "$ARGS" } },
-    { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } },
-  ];
-  const codexArgs = JSON.parse(((await run(codex, { lines }, "t1"))[0] as { text: string }).text);
-  assert.deepEqual(codexArgs.slice(0, 2), ["exec", "resume"]);
-  assert.ok(codexArgs.includes(`developer_instructions=${SYSTEM_PROMPT}`));
-  assert.deepEqual(codexArgs.slice(-2), ["t1", "-"]);
+  const events = await run(claude, { lines: [claudeInit("s1"), claudeText("$ARGS"), claudeDone] }, "s1");
+  const args = JSON.parse((events[1] as { text: string }).text);
+  assert.equal(args[args.indexOf("--tools") + 1], "");
+  assert.equal(args[args.indexOf("--system-prompt") + 1], SYSTEM_PROMPT);
+  assert.deepEqual(args.slice(-2), ["--resume", "s1"]);
 });
 
-test("failures become typed errors", async () => {
+test("claude failures become typed errors", async () => {
   const claudeError = (result: string) => ({ lines: [{ type: "result", is_error: true, result }], exit: 1 });
-  const codexError = (message: string) => ({ lines: [{ type: "turn.failed", error: { message } }], exit: 1 });
-  const cases: [ClaudeProvider | CodexProvider, object, string][] = [
+  const cases: [ClaudeProvider, object, string][] = [
     [claude, claudeError("Not logged in · Please run /login"), "not_logged_in"],
     [claude, claudeError("You've hit your session limit · resets 3pm"), "limit_reached"],
     [claude, { lines: [{ type: "result", is_error: true, errors: ["No conversation found with session ID: x"] }] }, "session_lost"],
-    [codex, codexError("unexpected status 401 Unauthorized: Missing bearer"), "not_logged_in"],
-    [codex, codexError("You've hit your usage limit."), "limit_reached"],
-    [codex, { stderr: "Error: thread/resume failed: no rollout found for thread id x", exit: 1 }, "session_lost"],
-    [codex, { stderr: "boom", exit: 1 }, "failed"],
+    [claude, { stderr: "boom", exit: 1 }, "failed"],
     [claude, {}, "failed"],
   ];
   for (const [provider, script, kind] of cases) {
@@ -120,28 +123,54 @@ test("failures become typed errors", async () => {
   }
 });
 
+test("codex failures become typed errors", async () => {
+  const cases: [object, string][] = [
+    [{ error: { message: "unexpected status 401 Unauthorized: Missing bearer" } }, "not_logged_in"],
+    [{ error: { message: "Stop", codexErrorInfo: "usageLimitExceeded" } }, "limit_reached"],
+    [{ error: { message: "Stop", codexErrorInfo: "other" } }, "failed"],
+    [{ crash: "boom" }, "failed"],
+  ];
+  for (const [script, kind] of cases) {
+    const events = await run(codex, script);
+    assert.deepEqual(events.map((e) => e.type), ["session.started", "error"]);
+    assert.equal((events[1] as { kind: string }).kind, kind, JSON.stringify(script));
+  }
+  assert.deepEqual(await run(codex, {}, "gone"), [
+    { type: "error", kind: "session_lost", message: "no rollout found for thread id gone" },
+  ]);
+});
+
 test("a missing CLI is reported as not installed", async () => {
-  const events = await run(new ClaudeProvider("groupmind-no-such-cli"), {});
-  assert.equal((events[0] as { kind: string }).kind, "not_installed");
+  for (const provider of [new ClaudeProvider("groupmind-no-such-cli"), new CodexProvider("groupmind-no-such-cli")]) {
+    const events = await run(provider, {});
+    assert.deepEqual(events.map((e) => e.type === "error" && e.kind), ["not_installed"]);
+  }
 });
 
 test("an answer from a different session is rejected", async () => {
   const events = await run(claude, { lines: [claudeInit("other"), claudeText("wrong chat"), claudeDone] }, "s1");
   assert.deepEqual(events.map((e) => e.type === "error" && e.kind), ["session_lost"]);
+  const codexEvents = await run(codex, { deltas: [["m1", "wrong chat"]] }, "t-mixed-up");
+  assert.deepEqual(codexEvents.map((e) => e.type === "error" && e.kind), ["session_lost"]);
 });
 
-test("cancelling kills the CLI and keeps the partial text", { timeout: 15_000 }, async () => {
-  const controller = new AbortController();
-  const events: ProviderEvent[] = [];
-  const script = JSON.stringify({ lines: [claudeInit("s1"), claudeText("Hel")], hang: true });
-  for await (const event of claude.send(script, { cwd: dir, signal: controller.signal })) {
-    events.push(event);
-    if (event.type === "text.delta") controller.abort();
+test("cancelling stops the CLI and keeps the partial text", { timeout: 20_000 }, async () => {
+  const cases: [ClaudeProvider | CodexProvider, object][] = [
+    [claude, { lines: [claudeInit("s1"), claudeText("Hel")], hang: true }],
+    [codex, { deltas: [["m1", "Hel"]], hang: true }],
+  ];
+  for (const [provider, script] of cases) {
+    const controller = new AbortController();
+    const events: ProviderEvent[] = [];
+    for await (const event of provider.send(JSON.stringify(script), { cwd: dir, signal: controller.signal })) {
+      events.push(event);
+      if (event.type === "text.delta") controller.abort();
+    }
+    assert.deepEqual(events.slice(1), [
+      { type: "text.delta", text: "Hel" },
+      { type: "error", kind: "cancelled", message: "Cancelled" },
+    ]);
   }
-  assert.deepEqual(events.slice(1), [
-    { type: "text.delta", text: "Hel" },
-    { type: "error", kind: "cancelled", message: "Cancelled" },
-  ]);
 });
 
 test("each chat, user and provider resumes only its own session", async () => {
@@ -163,8 +192,7 @@ test("each chat, user and provider resumes only its own session", async () => {
   assert.equal(await resumed(restarted, "ivan", "A", "ivan-A"), "ivan-A");
   assert.equal(await resumed(restarted, "maria", "a", "maria-a"), "maria-a");
 
-  const lines = [{ type: "thread.started", thread_id: "t1" }, { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }];
-  const codexEvents = await collect(restarted.send(codex, "ivan", "a", JSON.stringify({ lines })));
+  const codexEvents = await collect(restarted.send(codex, "ivan", "a", "{}"));
   assert.equal(codexEvents.at(-1)?.type, "message.done"); // would be session_lost if it resumed "ivan-a"
 });
 

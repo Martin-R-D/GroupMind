@@ -1,4 +1,5 @@
-import { CliProvider, SYSTEM_PROMPT, type CliEvent } from "./cli-provider.ts";
+import { SYSTEM_PROMPT } from "./cli-process.ts";
+import { CliProvider, type CliEvent } from "./cli-provider.ts";
 
 export class ClaudeProvider extends CliProvider {
   readonly name = "claude";
