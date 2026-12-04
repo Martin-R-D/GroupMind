@@ -1,7 +1,8 @@
-import { useEffect, useReducer, useRef } from "react";
-import type { ProviderEvent, ProviderName } from "../../../bridge/src/provider.ts";
+import { useEffect, useReducer, useRef, useState } from "react";
+import type { Chat } from "../../../bridge/src/protocol.ts";
+import type { ModelSettings, ProviderEvent, ProviderName } from "../../../bridge/src/provider.ts";
 import { listenToBridge, sendToBridge } from "./bridge.ts";
-import { initialState, reducer, saveKey } from "./state.ts";
+import { initialState, modelSettings, reducer, saveKey } from "./state.ts";
 
 const newId = () => crypto.randomUUID();
 
@@ -10,6 +11,7 @@ const RENDER_INTERVAL_MS = 30;
 
 export function useChats() {
   const [state, dispatch] = useReducer(reducer, undefined, () => initialState(newId()));
+  const [listening, setListening] = useState(false);
   const savedKeys = useRef(new Map<string, string>());
 
   const post = (command: Parameters<typeof sendToBridge>[0]) =>
@@ -28,11 +30,13 @@ export function useChats() {
       dispatch({ type: "events", events });
     };
 
-    const listening = listenToBridge(
+    const subscription = listenToBridge(
       (message) => {
         if (message.type === "chats") {
           for (const chat of message.chats) savedKeys.current.set(chat.id, saveKey(chat));
           dispatch({ type: "loaded", chats: message.chats });
+        } else if (message.type === "models") {
+          dispatch(message);
         } else if (message.type === "event") {
           pending.push(message);
           timer ??= window.setTimeout(flush, RENDER_INTERVAL_MS);
@@ -42,13 +46,23 @@ export function useChats() {
       },
       () => dispatch({ type: "disconnected" }),
     );
-    void listening.then(() => post({ type: "listChats" }));
+    void subscription.then(() => {
+      setListening(true);
+      return post({ type: "listChats" });
+    });
 
     return () => {
       clearTimeout(timer);
-      void listening.then((stop) => stop());
+      void subscription.then((stop) => stop());
     };
   }, []);
+
+  // Asked again for every opened chat until it works, in case the CLI gets installed meanwhile
+  const { provider } = state.chats.find((chat) => chat.id === state.activeId)!;
+  const modelsKnown = state.models[provider].length > 0;
+  useEffect(() => {
+    if (listening && !modelsKnown) void post({ type: "listModels", provider });
+  }, [listening, modelsKnown, provider, state.activeId]);
 
   useEffect(() => {
     for (const chat of state.chats) {
@@ -64,15 +78,19 @@ export function useChats() {
     newChat: () => dispatch({ type: "newChat", id: newId() }),
     openChat: (chatId: string) => dispatch({ type: "open", chatId }),
     setProvider: (chatId: string, provider: ProviderName) => dispatch({ type: "setProvider", chatId, provider }),
+    setModelSettings: (chatId: string, settings: ModelSettings) =>
+      dispatch({ type: "setModelSettings", chatId, settings }),
     renameChat: (chatId: string, title: string) => dispatch({ type: "rename", chatId, title }),
     deleteChat: (chatId: string) => {
       dispatch({ type: "delete", chatId, draftId: newId() });
       void post({ type: "deleteChat", chatId });
     },
-    ask: (chatId: string, provider: ProviderName, question: string) => {
+    ask: (chat: Chat, question: string) => {
+      const { id: chatId, provider } = chat;
       const exchangeId = newId();
       dispatch({ type: "ask", chatId, exchangeId, question, now: Date.now() });
-      void post({ type: "send", requestId: exchangeId, chatId, provider, prompt: question });
+      const settings = modelSettings(chat);
+      void post({ type: "send", requestId: exchangeId, chatId, provider, prompt: question, settings });
     },
     stop: (exchangeId: string) => void post({ type: "cancel", requestId: exchangeId }),
   };

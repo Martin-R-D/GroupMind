@@ -1,5 +1,5 @@
 import type { Chat, Exchange } from "../../../bridge/src/protocol.ts";
-import type { ProviderEvent, ProviderName } from "../../../bridge/src/provider.ts";
+import type { ModelOption, ModelSettings, ProviderEvent, ProviderName } from "../../../bridge/src/provider.ts";
 
 export interface State {
   loaded: boolean;
@@ -8,6 +8,7 @@ export interface State {
   /** Newest first. A chat without messages is a draft: not saved and not listed. */
   chats: Chat[];
   activeId: string;
+  models: Record<ProviderName, ModelOption[]>;
 }
 
 export type Action =
@@ -16,20 +17,25 @@ export type Action =
   | { type: "newChat"; id: string }
   | { type: "open"; chatId: string }
   | { type: "setProvider"; chatId: string; provider: ProviderName }
+  | { type: "models"; provider: ProviderName; models: ModelOption[] }
+  | { type: "setModelSettings"; chatId: string; settings: ModelSettings }
   | { type: "rename"; chatId: string; title: string }
   | { type: "delete"; chatId: string; draftId: string }
   | { type: "ask"; chatId: string; exchangeId: string; question: string; now: number }
   | { type: "events"; events: { requestId: string; event: ProviderEvent }[] };
 
-const draft = (id: string, provider: ProviderName = "claude"): Chat => ({
-  id, provider, title: "New chat", updatedAt: 0, exchanges: [],
+const draft = (id: string, provider: ProviderName = "claude", settings: ModelSettings = {}): Chat => ({
+  id, provider, ...settings, title: "New chat", updatedAt: 0, exchanges: [],
 });
+
+export const modelSettings = ({ model }: Chat): ModelSettings => ({ model });
 
 export const initialState = (draftId: string): State => ({
   loaded: false,
   disconnected: false,
   chats: [draft(draftId)],
   activeId: draftId,
+  models: { claude: [], codex: [] },
 });
 
 export function reducer(state: State, action: Action): State {
@@ -51,13 +57,19 @@ export function reducer(state: State, action: Action): State {
     case "newChat": {
       const existing = state.chats.find((chat) => chat.exchanges.length === 0);
       if (existing) return { ...state, activeId: existing.id };
-      const provider = state.chats.find((chat) => chat.id === state.activeId)?.provider;
-      return { ...state, activeId: action.id, chats: [draft(action.id, provider), ...state.chats] };
+      const open = state.chats.find((chat) => chat.id === state.activeId);
+      const chat = open ? draft(action.id, open.provider, modelSettings(open)) : draft(action.id);
+      return { ...state, activeId: action.id, chats: [chat, ...state.chats] };
     }
     case "open":
       return { ...state, activeId: action.chatId };
     case "setProvider":
-      return updateChat(state, action.chatId, (chat) => ({ ...chat, provider: action.provider }));
+      // Models of one AI do not exist in the other
+      return updateChat(state, action.chatId, (chat) => draft(chat.id, action.provider));
+    case "models":
+      return { ...state, models: { ...state.models, [action.provider]: action.models } };
+    case "setModelSettings":
+      return updateChat(state, action.chatId, (chat) => ({ ...chat, ...action.settings }));
     case "rename":
       return updateChat(state, action.chatId, (chat) => ({ ...chat, title: action.title }));
     case "delete": {
@@ -88,7 +100,7 @@ export function reducer(state: State, action: Action): State {
 /** Changes only when there is something new to save, not with every piece of a streaming answer. */
 export function saveKey(chat: Chat): string {
   const last = chat.exchanges.at(-1);
-  return JSON.stringify([chat.title, chat.updatedAt, last?.id, last?.status]);
+  return JSON.stringify([chat.title, chat.updatedAt, modelSettings(chat), last?.id, last?.status]);
 }
 
 function applyEvent(state: State, { requestId, event }: { requestId: string; event: ProviderEvent }): State {

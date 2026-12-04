@@ -2,22 +2,26 @@ import { ArrowDown, Menu } from "lucide-react";
 import { cn } from "cn";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Chat } from "../../../bridge/src/protocol.ts";
-import type { ProviderName } from "../../../bridge/src/provider.ts";
+import type { ModelOption, ModelSettings, ProviderName } from "../../../bridge/src/provider.ts";
 import { PROVIDERS } from "../lib/providers.ts";
 import { Composer } from "./Composer.tsx";
 import { ExchangeView } from "./ExchangeView.tsx";
+import { ModelSettingsBar } from "./ModelSettingsBar.tsx";
 import { Button } from "./ui/button.tsx";
 
 interface Props {
   chat: Chat;
   disconnected: boolean;
+  models: ModelOption[];
   onOpenSidebar: () => void;
   onSetProvider: (provider: ProviderName) => void;
+  onSetModelSettings: (settings: ModelSettings) => void;
   onAsk: (question: string) => void;
   onStop: (exchangeId: string) => void;
 }
 
-export function ChatView({ chat, disconnected, onOpenSidebar, onSetProvider, onAsk, onStop }: Props) {
+export function ChatView(props: Props) {
+  const { chat, disconnected, models, onOpenSidebar, onSetProvider, onSetModelSettings, onAsk, onStop } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const last = chat.exchanges.at(-1);
@@ -102,7 +106,7 @@ export function ChatView({ chat, disconnected, onOpenSidebar, onSetProvider, onA
         )}
       </div>
 
-      <div className="mx-auto w-full max-w-3xl px-4 pt-3 pb-5 sm:px-8 lg:px-0">
+      <div className="mx-auto w-full max-w-3xl px-4 pt-3 pb-3 sm:px-8 lg:px-0">
         {disconnected && (
           <p role="alert" className="text-destructive mb-3 text-sm">
             GroupMind can't reach your AI. Check that Node.js 22.18 or newer is installed, then restart the app.
@@ -116,6 +120,7 @@ export function ChatView({ chat, disconnected, onOpenSidebar, onSetProvider, onA
           onAsk={ask}
           onStop={() => onStop(last!.id)}
         />
+        <ModelSettingsBar models={models} settings={chat} onChange={onSetModelSettings} />
       </div>
     </main>
   );

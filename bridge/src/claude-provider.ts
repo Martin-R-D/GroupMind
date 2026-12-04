@@ -1,5 +1,17 @@
-import { SYSTEM_PROMPT } from "./cli-process.ts";
+import { CliProcess, SYSTEM_PROMPT } from "./cli-process.ts";
 import { CliProvider, type CliEvent } from "./cli-provider.ts";
+import type { ModelOption, ModelSettings } from "./provider.ts";
+
+const BASE_ARGS = [
+  "-p",
+  "--output-format", "stream-json",
+  "--verbose",
+  // Plain chat: no tools, MCP servers, skills, CLAUDE.md or user settings
+  "--tools", "",
+  "--strict-mcp-config",
+  "--disable-slash-commands",
+  "--setting-sources", "",
+];
 
 export class ClaudeProvider extends CliProvider {
   readonly name = "claude";
@@ -8,21 +20,26 @@ export class ClaudeProvider extends CliProvider {
     super(command);
   }
 
-  protected buildArgs(sessionId?: string): string[] {
-    const args = [
-      "-p",
-      "--output-format", "stream-json",
-      "--verbose",
-      "--include-partial-messages",
-      // Plain chat: no tools, MCP servers, skills, CLAUDE.md or user settings
-      "--tools", "",
-      "--strict-mcp-config",
-      "--disable-slash-commands",
-      "--setting-sources", "",
-      "--system-prompt", SYSTEM_PROMPT,
-    ];
+  protected buildArgs({ model }: ModelSettings, sessionId?: string): string[] {
+    const args = [...BASE_ARGS, "--include-partial-messages", "--system-prompt", SYSTEM_PROMPT];
+    if (model) args.push("--model", model);
     if (sessionId) args.push("--resume", sessionId);
     return args;
+  }
+
+  async listModels(cwd: string): Promise<ModelOption[]> {
+    const cli = new CliProcess(this.command, [...BASE_ARGS, "--input-format", "stream-json"], cwd, this.extraEnv());
+    cli.write(JSON.stringify({ type: "control_request", request_id: "models", request: { subtype: "initialize" } }));
+    cli.endInput();
+    try {
+      for await (const line of cli.lines()) {
+        if (line.type === "control_response") return toModelOptions(line.response.response.models);
+      }
+      throw new Error("Claude Code did not list its models");
+    } finally {
+      cli.kill();
+      await cli.closed;
+    }
   }
 
   protected override extraEnv(): Record<string, string> {
@@ -65,4 +82,17 @@ export class ClaudeProvider extends CliProvider {
     }
     return [];
   }
+}
+
+/** The CLI lists "default" as an extra entry that points to one of the others. */
+function toModelOptions(models: any[]): ModelOption[] {
+  const fallback = models.find((model) => model.value === "default");
+  const named = models.filter((model) => model !== fallback);
+  const defaultModel = named.find((model) => model.resolvedModel && model.resolvedModel === fallback?.resolvedModel);
+  return (defaultModel || !fallback ? named : models).map((model) => ({
+    id: model.value,
+    label: model.displayName,
+    description: model.description,
+    isDefault: model === (defaultModel ?? fallback),
+  }));
 }

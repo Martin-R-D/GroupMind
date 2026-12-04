@@ -27,7 +27,14 @@ function runTurn() {
 const handlers = {
   initialize: () => ({}),
   "model/list": () => ({
-    data: [{ model: "other" }, { model: "default-model", isDefault: true, defaultReasoningEffort: "medium" }],
+    data: [
+      { model: "other", displayName: "Other", description: "About other", defaultReasoningEffort: "low" },
+      {
+        model: "default-model", displayName: "Default", description: "About default", isDefault: true,
+        defaultReasoningEffort: "medium",
+      },
+      { model: "secret", hidden: true },
+    ],
   }),
   "config/read": () => ({ config: { model: "users-model", mcp_servers: { personal: { command: "x" } } } }),
   "thread/start": () => ({ thread: { id: "t-1" } }),

@@ -6,6 +6,14 @@ const prompt = readFileSync(0, "utf8");
 const script = prompt.trim().startsWith("{") ? JSON.parse(prompt) : echoScript();
 const args = process.argv.slice(2);
 
+if (script.type === "control_request") {
+  const model = (value, resolvedModel) => ({
+    value, resolvedModel, displayName: value.toUpperCase(), description: `About ${value}`,
+  });
+  const models = [model("default", "big-1"), model("small", "small-1"), model("big", "big-1")];
+  script.lines = [{ type: "control_response", response: { response: { models } } }];
+}
+
 /** A prompt that is not a script is answered with what the CLI received. */
 function echoScript() {
   const text = JSON.stringify({ prompt, attachmentsOff: process.env.CLAUDE_CODE_DISABLE_ATTACHMENTS });

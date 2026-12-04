@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chatFolder } from "./chat-folder.ts";
-import type { Provider, ProviderEvent } from "./provider.ts";
+import type { Provider, ProviderEvent, SendOptions } from "./provider.ts";
 
 /**
  * Keeps one CLI session per (user, chat, provider) and always resumes it by its exact ID.
@@ -20,7 +20,7 @@ export class ChatSessions {
     userId: string,
     chatId: string,
     prompt: string,
-    signal?: AbortSignal,
+    options: Omit<SendOptions, "cwd" | "sessionId"> = {},
   ): AsyncGenerator<ProviderEvent> {
     const cwd = chatFolder(this.dataDir, userId, chatId);
     if (this.running.has(cwd)) throw new Error("This chat is already waiting for an answer");
@@ -31,7 +31,7 @@ export class ChatSessions {
       await mkdir(cwd, { recursive: true });
 
       let sessionId = await readSessionId(sessionFile);
-      for await (const event of provider.send(prompt, { cwd, sessionId, signal })) {
+      for await (const event of provider.send(prompt, { ...options, cwd, sessionId })) {
         if (event.type === "session.started") sessionId = event.sessionId;
         // Saved only after an answer, because a failed first turn may not be resumable
         if (event.type === "message.done" && sessionId) await writeFile(sessionFile, sessionId);

@@ -11,7 +11,7 @@ import { launcher } from "./launcher.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "groupmind main-"));
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
-const env = { ...process.env, GROUPMIND_CLAUDE_PATH: launcher(dir, "fake-cli.mjs") };
+const env = { ...process.env, GROUPMIND_CLAUDE_PATH: launcher(dir, "fake-cli.mjs"), GROUPMIND_CODEX_PATH: "groupmind-no-such-cli" };
 
 function startBridge(dataDir: string) {
   const child = spawn(process.execPath, [join(import.meta.dirname, "../src/main.ts"), dataDir], {
@@ -35,7 +35,7 @@ const init = { type: "system", subtype: "init", session_id: "s1" };
 const text = { type: "stream_event", event: { delta: { type: "text_delta", text: "Hi" } } };
 const result = { type: "result", is_error: false, usage: { input_tokens: 1, output_tokens: 1 } };
 const send = (requestId: string, chatId: string, script: object): BridgeCommand => ({
-  type: "send", requestId, chatId, provider: "claude", prompt: JSON.stringify(script),
+  type: "send", requestId, chatId, provider: "claude", prompt: JSON.stringify(script), settings: {},
 });
 
 test("streams answers and cancels only the requested one", { timeout: 20_000 }, async () => {
@@ -81,6 +81,15 @@ test("saves, reloads and deletes chats", { timeout: 20_000 }, async () => {
   assert.deepEqual((await second.next()).chats, [chat("b")]);
   assert.equal(readdirSync(dataDir).length, 1);
   await second.close();
+});
+
+test("lists models, and an empty list when the CLI is missing", { timeout: 20_000 }, async () => {
+  const bridge = startBridge(join(dir, "models"));
+  bridge.post({ type: "listModels", provider: "claude" });
+  assert.equal((await bridge.next()).models.length, 2);
+  bridge.post({ type: "listModels", provider: "codex" });
+  assert.deepEqual(await bridge.next(), { type: "models", provider: "codex", models: [] });
+  await bridge.close();
 });
 
 test("closing the app stops running answers", { timeout: 20_000 }, async () => {

@@ -1,10 +1,12 @@
 // Started by the desktop app: node main.ts <dataDir>. Exits when the app closes stdin.
+import { mkdir } from "node:fs/promises";
 import { ChatHistory } from "./chat-history.ts";
 import { ChatSessions } from "./chat-sessions.ts";
 import { ClaudeProvider } from "./claude-provider.ts";
 import { CodexProvider } from "./codex-provider.ts";
 import { readJsonLines } from "./json-lines.ts";
 import type { BridgeCommand, BridgeMessage } from "./protocol.ts";
+import type { ProviderName } from "./provider.ts";
 
 const USER_ID = "local"; // until there are accounts
 
@@ -24,15 +26,25 @@ function post(message: BridgeMessage): void {
 }
 
 async function answer(command: BridgeCommand & { type: "send" }, signal: AbortSignal): Promise<void> {
-  const { requestId, chatId, provider, prompt } = command;
+  const { requestId, chatId, provider, prompt, settings } = command;
   try {
-    for await (const event of sessions.send(providers[provider], USER_ID, chatId, prompt, signal)) {
+    for await (const event of sessions.send(providers[provider], USER_ID, chatId, prompt, { ...settings, signal })) {
       post({ type: "event", requestId, event });
     }
   } catch (error) {
     post({ type: "event", requestId, event: { type: "error", kind: "failed", message: String(error) } });
   } finally {
     running.delete(requestId);
+  }
+}
+
+async function listModels(provider: ProviderName): Promise<void> {
+  try {
+    await mkdir(dataDir, { recursive: true });
+    post({ type: "models", provider, models: await providers[provider].listModels(dataDir) });
+  } catch (error) {
+    post({ type: "models", provider, models: [] });
+    post({ type: "failure", message: String(error) });
   }
 }
 
@@ -51,6 +63,9 @@ async function handle(command: BridgeCommand): Promise<void> {
     case "deleteChat":
       await stop(command.chatId);
       return history.delete(command.chatId);
+    case "listModels":
+      void listModels(command.provider); // takes a second, other commands must not wait
+      return;
     case "send": {
       const controller = new AbortController();
       const done = answer(command, controller.signal);

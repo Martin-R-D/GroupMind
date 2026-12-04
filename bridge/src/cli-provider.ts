@@ -1,5 +1,13 @@
 import { CANCELLED, CliProcess, errorEvent, WRONG_SESSION } from "./cli-process.ts";
-import type { Provider, ProviderEvent, ProviderName, SendOptions, Usage } from "./provider.ts";
+import type {
+  ModelOption,
+  ModelSettings,
+  Provider,
+  ProviderEvent,
+  ProviderName,
+  SendOptions,
+  Usage,
+} from "./provider.ts";
 
 /** What a subclass extracts from one line of CLI output. */
 export type CliEvent =
@@ -11,7 +19,7 @@ export type CliEvent =
 /** Base for CLIs that run once per message: prompt in through stdin, JSON lines out. */
 export abstract class CliProvider implements Provider {
   abstract readonly name: ProviderName;
-  private readonly command: string;
+  protected readonly command: string;
 
   /** @param command CLI name looked up on PATH, or a full path to it. */
   constructor(command: string) {
@@ -19,10 +27,12 @@ export abstract class CliProvider implements Provider {
   }
 
   /** Command-line flags. The prompt itself is sent through stdin. */
-  protected abstract buildArgs(sessionId?: string): string[];
+  protected abstract buildArgs(settings: ModelSettings, sessionId?: string): string[];
 
   /** Translates one JSON line. Unknown events must return an empty array. */
   protected abstract parseLine(line: any): CliEvent[];
+
+  abstract listModels(cwd: string): Promise<ModelOption[]>;
 
   protected formatPrompt(prompt: string): string {
     return prompt;
@@ -32,13 +42,13 @@ export abstract class CliProvider implements Provider {
     return {};
   }
 
-  async *send(prompt: string, { cwd, sessionId, signal }: SendOptions): AsyncGenerator<ProviderEvent> {
+  async *send(prompt: string, { cwd, sessionId, signal, ...settings }: SendOptions): AsyncGenerator<ProviderEvent> {
     if (signal?.aborted) {
       yield CANCELLED;
       return;
     }
 
-    const cli = new CliProcess(this.command, this.buildArgs(sessionId), cwd, this.extraEnv());
+    const cli = new CliProcess(this.command, this.buildArgs(settings, sessionId), cwd, this.extraEnv());
     const abort = () => cli.kill();
     signal?.addEventListener("abort", abort, { once: true });
     cli.write(this.formatPrompt(prompt));

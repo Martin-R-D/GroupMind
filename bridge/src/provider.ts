@@ -20,7 +20,21 @@ export type ProviderEvent =
   | { type: "message.done"; fullText: string; usage: Usage }
   | { type: "error"; kind: ErrorKind; message: string };
 
-export interface SendOptions {
+/** A model the person's account can use. */
+export interface ModelOption {
+  id: string;
+  label: string;
+  description: string;
+  /** Used when no model is chosen. */
+  isDefault: boolean;
+}
+
+/** Choices of the person for one chat. The account's defaults are used for anything omitted. */
+export interface ModelSettings {
+  model?: string;
+}
+
+export interface SendOptions extends ModelSettings {
   /** Working directory of the chat. Must exist. */
   cwd: string;
   /** Session to continue. A new one is started when omitted. */
@@ -33,4 +47,6 @@ export interface Provider {
   readonly name: ProviderName;
   /** Streams one answer. Always ends with exactly one "message.done" or "error". */
   send(prompt: string, options: SendOptions): AsyncGenerator<ProviderEvent>;
+  /** Asks the CLI, so the list matches its version and the account. Uses no tokens. */
+  listModels(cwd: string): Promise<ModelOption[]>;
 }

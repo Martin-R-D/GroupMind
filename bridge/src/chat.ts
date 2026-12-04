@@ -26,7 +26,7 @@ terminal.prompt();
 for await (const line of terminal) {
   if (line.trim()) {
     answer = new AbortController();
-    for await (const event of sessions.send(provider, "local", chatId, line, answer.signal)) {
+    for await (const event of sessions.send(provider, "local", chatId, line, { signal: answer.signal })) {
       if (event.type === "text.delta") process.stdout.write(event.text);
       if (event.type === "message.done") console.log(`\n[${event.usage.inputTokens} in, ${event.usage.outputTokens} out]`);
       if (event.type === "error") console.log(`\n[${event.kind}] ${event.message}`);

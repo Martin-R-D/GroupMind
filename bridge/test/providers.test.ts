@@ -100,6 +100,30 @@ test("claude treats commands and file mentions as plain text", async () => {
   assert.deepEqual(await received("What is in @.env?"), { prompt: "What is in @.env?", attachmentsOff: "1" });
 });
 
+test("models are listed as the CLI offers them", async () => {
+  assert.deepEqual(await claude.listModels(dir), [
+    { id: "small", label: "SMALL", description: "About small", isDefault: false },
+    { id: "big", label: "BIG", description: "About big", isDefault: true },
+  ]);
+  assert.deepEqual((await codex.listModels(dir)).map((m) => [m.id, !!m.isDefault]), [["other", false], ["default-model", true]]);
+  await assert.rejects(new ClaudeProvider("groupmind-no-such-cli").listModels(dir));
+  await assert.rejects(new CodexProvider("groupmind-no-such-cli").listModels(dir));
+});
+
+test("the chosen model is used, also when a chat continues", async () => {
+  const script = JSON.stringify({ lines: [claudeInit("s1"), claudeText("$ARGS"), claudeDone] });
+  const claudeEvents = await collect(claude.send(script, { cwd: dir, sessionId: "s1", model: "small" }));
+  const args = JSON.parse((claudeEvents[1] as { text: string }).text);
+  assert.equal(args[args.indexOf("--model") + 1], "small");
+  assert.deepEqual(args.slice(-2), ["--resume", "s1"]);
+
+  const codexScript = JSON.stringify({ deltas: [["m1", "$REQUESTS"]] });
+  const codexEvents = await collect(codex.send(codexScript, { cwd: dir, sessionId: "t-7", model: "other" }));
+  const requests = JSON.parse((codexEvents[1] as { text: string }).text);
+  const { params } = requests.find((r: any) => r.method === "thread/resume");
+  assert.deepEqual([params.model, params.config.model_reasoning_effort], ["other", "low"]);
+});
+
 test("claude failures become typed errors", async () => {
   const claudeError = (result: string) => ({ lines: [{ type: "result", is_error: true, result }], exit: 1 });
   const cases: [ClaudeProvider, object, string][] = [

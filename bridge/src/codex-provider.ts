@@ -1,6 +1,6 @@
 import { CANCELLED, CliProcess, errorEvent, SYSTEM_PROMPT, WRONG_SESSION } from "./cli-process.ts";
 import { ConnectionClosedError, JsonRpcClient, JsonRpcError } from "./json-rpc-client.ts";
-import type { Provider, ProviderEvent, SendOptions, Usage } from "./provider.ts";
+import type { ModelOption, ModelSettings, Provider, ProviderEvent, SendOptions, Usage } from "./provider.ts";
 
 // Codex has no single "no tools" flag. Unknown features are ignored by other versions.
 const DISABLED_FEATURES = [
@@ -30,7 +30,7 @@ export class CodexProvider implements Provider {
     this.command = command;
   }
 
-  async *send(prompt: string, { cwd, sessionId, signal }: SendOptions): AsyncGenerator<ProviderEvent> {
+  async *send(prompt: string, { cwd, sessionId, signal, ...choices }: SendOptions): AsyncGenerator<ProviderEvent> {
     if (signal?.aborted) {
       yield CANCELLED;
       return;
@@ -56,13 +56,8 @@ export class CodexProvider implements Provider {
     let rpcError: JsonRpcError | undefined;
 
     try {
-      await rpc.request("initialize", {
-        clientInfo: { name: "groupmind", title: "GroupMind", version: "0.1.0" },
-        capabilities: { experimentalApi: true, requestAttestation: false }, // for "environments"
-      });
-      rpc.notify("initialized");
-
-      const settings = await chatSettings(rpc, cwd);
+      await initialize(rpc);
+      const settings = await chatSettings(rpc, cwd, choices);
       const { thread } = sessionId
         ? await rpc.request("thread/resume", { ...settings, threadId: sessionId, excludeTurns: true })
         : await rpc.request("thread/start", settings);
@@ -116,21 +111,49 @@ export class CodexProvider implements Provider {
     else if (finished) yield turnError(finished.error);
     else yield rpcError ? errorEvent(rpcError.message) : cli.exitError();
   }
+
+  async listModels(cwd: string): Promise<ModelOption[]> {
+    const cli = new CliProcess(this.command, ["app-server"], cwd);
+    const rpc = new JsonRpcClient(cli);
+    try {
+      await initialize(rpc);
+      const { data } = await rpc.request("model/list", {});
+      return data
+        .filter((model: any) => !model.hidden)
+        .map((model: any) => ({
+          id: model.model,
+          label: model.displayName,
+          description: model.description,
+          isDefault: model.isDefault,
+        }));
+    } finally {
+      cli.kill();
+      await cli.closed;
+    }
+  }
 }
 
-/** Plain chat: default model, no tools and nothing from the user's own Codex config. */
-async function chatSettings(rpc: JsonRpcClient, cwd: string): Promise<object> {
+async function initialize(rpc: JsonRpcClient): Promise<void> {
+  await rpc.request("initialize", {
+    clientInfo: { name: "groupmind", title: "GroupMind", version: "0.1.0" },
+    capabilities: { experimentalApi: true, requestAttestation: false }, // for "environments"
+  });
+  rpc.notify("initialized");
+}
+
+/** Plain chat: chosen or default model, no tools and nothing from the user's own Codex config. */
+async function chatSettings(rpc: JsonRpcClient, cwd: string, choices: ModelSettings): Promise<object> {
   const [models, { config }] = await Promise.all([
     rpc.request("model/list", {}),
     rpc.request("config/read", { includeLayers: false, cwd }),
   ]);
-  const model = models.data.find((entry: any) => entry.isDefault);
+  const model = models.data.find((entry: any) => (choices.model ? entry.model === choices.model : entry.isDefault));
   // MCP servers can only be turned off one by one
   const mcpServers = Object.keys(config.mcp_servers ?? {}).map((name) => [name, { enabled: false }]);
 
   return {
     cwd,
-    model: model?.model,
+    model: choices.model ?? model?.model,
     modelProvider: "openai",
     sandbox: "read-only",
     approvalPolicy: "never",
