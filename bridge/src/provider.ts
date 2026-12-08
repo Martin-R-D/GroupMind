@@ -1,3 +1,5 @@
+import type { LimitWindow } from "./limits.ts";
+
 export type ProviderName = "claude" | "codex";
 
 export type ErrorKind =
@@ -17,6 +19,8 @@ export interface Usage {
 export type ProviderEvent =
   | { type: "session.started"; sessionId: string }
   | { type: "text.delta"; text: string }
+  /** How much of the plan's limits is used. May contain only the windows that changed. */
+  | { type: "limits"; windows: LimitWindow[] }
   | { type: "message.done"; fullText: string; usage: Usage }
   | { type: "error"; kind: ErrorKind; message: string };
 

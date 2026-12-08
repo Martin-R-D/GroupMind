@@ -1,5 +1,6 @@
 import { CliProcess, SYSTEM_PROMPT } from "./cli-process.ts";
 import { CliProvider, type CliEvent } from "./cli-provider.ts";
+import { toLimitWindow } from "./limits.ts";
 import type { ModelOption, ModelSettings } from "./provider.ts";
 
 const BASE_ARGS = [
@@ -63,6 +64,9 @@ export class ClaudeProvider extends CliProvider {
     if (line.type === "stream_event" && line.event.delta?.type === "text_delta") {
       return [{ type: "text", text: line.event.delta.text }];
     }
+    if (line.type === "rate_limit_event" && line.rate_limit_info?.unifiedWindows) {
+      return [{ type: "limits", windows: toLimitWindows(line.rate_limit_info.unifiedWindows) }];
+    }
     if (line.type === "result") {
       if (line.is_error) {
         return [{ type: "error", message: line.result || line.errors?.join("\n") || line.subtype }];
@@ -97,4 +101,18 @@ function toModelOptions(models: any[]): ModelOption[] {
     isDefault: model === (defaultModel ?? fallback),
     efforts: model.supportedEffortLevels ?? [],
   }));
+}
+
+const WINDOW_MINUTES: Record<string, number> = { five_hour: 5 * 60, seven_day: 7 * 24 * 60 };
+
+/** Claude names its windows, for example "five_hour", and counts usage from 0 to 1. */
+function toLimitWindows(windows: Record<string, any>) {
+  return Object.entries(windows).map(([key, window]) =>
+    toLimitWindow({
+      durationMinutes: WINDOW_MINUTES[key],
+      name: key[0]!.toUpperCase() + key.slice(1).replaceAll("_", " "),
+      usedPercent: window.utilization * 100,
+      resetsAtSeconds: window.resetsAt,
+    }),
+  );
 }

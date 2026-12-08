@@ -2,6 +2,7 @@ import { ArrowDown, Menu } from "lucide-react";
 import { cn } from "cn";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Chat } from "../../../bridge/src/protocol.ts";
+import type { LimitWindow } from "../../../bridge/src/limits.ts";
 import type { ModelOption, ModelSettings, ProviderName } from "../../../bridge/src/provider.ts";
 import { PROVIDERS } from "../lib/providers.ts";
 import { Composer } from "./Composer.tsx";
@@ -13,6 +14,7 @@ interface Props {
   chat: Chat;
   disconnected: boolean;
   models: ModelOption[];
+  limits: LimitWindow[];
   onOpenSidebar: () => void;
   onSetProvider: (provider: ProviderName) => void;
   onSetModelSettings: (settings: ModelSettings) => void;
@@ -21,7 +23,7 @@ interface Props {
 }
 
 export function ChatView(props: Props) {
-  const { chat, disconnected, models, onOpenSidebar, onSetProvider, onSetModelSettings, onAsk, onStop } = props;
+  const { chat, disconnected, models, limits, onOpenSidebar, onSetProvider, onSetModelSettings, onAsk, onStop } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const last = chat.exchanges.at(-1);
@@ -120,7 +122,7 @@ export function ChatView(props: Props) {
           onAsk={ask}
           onStop={() => onStop(last!.id)}
         />
-        <ModelSettingsBar models={models} settings={chat} onChange={onSetModelSettings} />
+        <ModelSettingsBar models={models} limits={limits} settings={chat} onChange={onSetModelSettings} />
       </div>
     </main>
   );

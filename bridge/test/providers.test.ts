@@ -8,6 +8,7 @@ import { ClaudeProvider } from "../src/claude-provider.ts";
 import { SYSTEM_PROMPT } from "../src/cli-process.ts";
 import { CodexProvider } from "../src/codex-provider.ts";
 import type { ProviderEvent } from "../src/provider.ts";
+import { toLimitWindow } from "../src/limits.ts";
 import { launcher } from "./launcher.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "groupmind bridge-")); // the space is intentional
@@ -130,6 +131,45 @@ test("the chosen model and effort are used, also when a chat continues", async (
   const highEvents = await collect(codex.send(codexScript, { cwd: dir, effort: "high" }));
   const start = JSON.parse((highEvents[1] as { text: string }).text).find((r: any) => r.method === "thread/start");
   assert.equal(start.params.config.model_reasoning_effort, "high");
+});
+
+test("both report limits in the same form", async () => {
+  const resetsAt = 1796378400;
+  const claudeLimits = {
+    type: "rate_limit_event",
+    rate_limit_info: {
+      unifiedWindows: {
+        five_hour: { utilization: 0.034, resetsAt },
+        seven_day: { utilization: 0.12, resetsAt },
+        seven_day_opus: { utilization: 0.5 },
+      },
+    },
+  };
+  const claudeEvents = await run(claude, { lines: [claudeInit("s1"), claudeLimits, claudeDone] });
+  const codexEvents = await run(codex, {
+    deltas: [["m1", "Hi"]],
+    limits: [
+      { primary: { usedPercent: 3.4, windowDurationMins: 300, resetsAt }, secondary: null },
+      { primary: null, secondary: { usedPercent: 12, windowDurationMins: 10080, resetsAt } },
+    ],
+  });
+  const limits = (events: ProviderEvent[]) => events.flatMap((e) => (e.type === "limits" ? e.windows : []));
+
+  const fiveHour = { id: "300min", label: "5-hour", usedPercent: 3, resetsAt: resetsAt * 1000 };
+  const weekly = { id: "10080min", label: "Weekly", usedPercent: 12, resetsAt: resetsAt * 1000 };
+  assert.deepEqual(limits(claudeEvents), [fiveHour, weekly, { id: "Seven day opus", label: "Seven day opus", usedPercent: 50, resetsAt: undefined }]);
+  assert.deepEqual(limits(codexEvents), [fiveHour, weekly]);
+  assert.equal(claudeEvents.at(-1)?.type, "message.done");
+  assert.equal(codexEvents.at(-1)?.type, "message.done");
+});
+
+test("limit labels come from the window length", () => {
+  const label = (durationMinutes?: number) => toLimitWindow({ durationMinutes, name: "Other", usedPercent: 140 });
+  assert.deepEqual(
+    [60, 300, 1440, 10080, 90, undefined].map((minutes) => label(minutes).label),
+    ["1-hour", "5-hour", "1-day", "Weekly", "90-minute", "Other"],
+  );
+  assert.equal(label(60).usedPercent, 100);
 });
 
 test("claude failures become typed errors", async () => {

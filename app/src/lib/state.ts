@@ -1,4 +1,5 @@
 import type { Chat, Exchange } from "../../../bridge/src/protocol.ts";
+import type { LimitWindow } from "../../../bridge/src/limits.ts";
 import type { ModelOption, ModelSettings, ProviderEvent, ProviderName } from "../../../bridge/src/provider.ts";
 
 export interface State {
@@ -9,6 +10,8 @@ export interface State {
   chats: Chat[];
   activeId: string;
   models: Record<ProviderName, ModelOption[]>;
+  /** Known after the first answer of each AI. */
+  limits: Record<ProviderName, LimitWindow[]>;
 }
 
 export type Action =
@@ -36,6 +39,7 @@ export const initialState = (draftId: string): State => ({
   chats: [draft(draftId)],
   activeId: draftId,
   models: { claude: [], codex: [] },
+  limits: { claude: [], codex: [] },
 });
 
 export function reducer(state: State, action: Action): State {
@@ -106,6 +110,12 @@ export function saveKey(chat: Chat): string {
 function applyEvent(state: State, { requestId, event }: { requestId: string; event: ProviderEvent }): State {
   const chat = state.chats.find((c) => c.exchanges.at(-1)?.id === requestId);
   const exchange = chat?.exchanges.at(-1);
+  if (chat && event.type === "limits") {
+    // An update can contain only some windows
+    const changed = new Set(event.windows.map((window) => window.id));
+    const kept = state.limits[chat.provider].filter((window) => !changed.has(window.id));
+    return { ...state, limits: { ...state.limits, [chat.provider]: [...kept, ...event.windows] } };
+  }
   if (!chat || exchange?.status !== "streaming") return state;
 
   const update = (changes: Partial<Exchange>) =>
@@ -116,6 +126,7 @@ function applyEvent(state: State, { requestId, event }: { requestId: string; eve
 
   switch (event.type) {
     case "session.started":
+    case "limits":
       return state;
     case "text.delta":
       return update({ answer: exchange.answer + event.text });

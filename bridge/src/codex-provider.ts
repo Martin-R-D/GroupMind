@@ -1,5 +1,6 @@
 import { CANCELLED, CliProcess, errorEvent, SYSTEM_PROMPT, WRONG_SESSION } from "./cli-process.ts";
 import { ConnectionClosedError, JsonRpcClient, JsonRpcError } from "./json-rpc-client.ts";
+import { toLimitWindow, type LimitWindow } from "./limits.ts";
 import type { ModelOption, ModelSettings, Provider, ProviderEvent, SendOptions, Usage } from "./provider.ts";
 
 // Codex has no single "no tools" flag. Unknown features are ignored by other versions.
@@ -82,6 +83,9 @@ export class CodexProvider implements Provider {
           lastItemId = params.itemId;
           fullText += text;
           yield { type: "text.delta", text };
+        } else if (method === "account/rateLimits/updated") {
+          const windows = toLimitWindows(params.rateLimits);
+          if (windows.length > 0) yield { type: "limits", windows };
         } else if (method === "thread/tokenUsage/updated" && params.turnId === turn.id) {
           usage.inputTokens += params.tokenUsage.last.inputTokens;
           usage.outputTokens += params.tokenUsage.last.outputTokens;
@@ -167,6 +171,24 @@ async function chatSettings(rpc: JsonRpcClient, cwd: string, choices: ModelSetti
       mcp_servers: Object.fromEntries(mcpServers),
     },
   };
+}
+
+/** Codex sends a short and a long window, each with its length in minutes. Missing ones did not change. */
+function toLimitWindows({ primary, secondary }: any): LimitWindow[] {
+  const windows = [
+    [primary, "Short limit"],
+    [secondary, "Long limit"],
+  ] as const;
+  return windows
+    .filter(([window]) => window)
+    .map(([window, name]) =>
+      toLimitWindow({
+        durationMinutes: window.windowDurationMins ?? undefined,
+        name,
+        usedPercent: window.usedPercent,
+        resetsAtSeconds: window.resetsAt ?? undefined,
+      }),
+    );
 }
 
 function turnError(error: any): ProviderEvent {

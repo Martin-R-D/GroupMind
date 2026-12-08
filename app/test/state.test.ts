@@ -55,6 +55,15 @@ test("a new chat keeps the chosen model and effort, another AI starts with its d
   assert.equal(chat(switched, "a").model, "haiku");
 });
 
+test("limits are kept per AI and an update replaces only its windows", () => {
+  const window = (id: string, usedPercent: number) => ({ id, label: id, usedPercent });
+  const limits = (...windows: object[]) => events("1", { type: "limits", windows });
+  const state = run([ask("a", "1"), limits(window("5h", 3), window("week", 12)), limits(window("5h", 4))]);
+  assert.deepEqual(state.limits.claude, [window("week", 12), window("5h", 4)]);
+  assert.deepEqual(state.limits.codex, []);
+  assert.equal(chat(state, "a").exchanges[0]!.status, "streaming");
+});
+
 test("deleting the open chat opens an empty one", () => {
   const state = run([ask("a", "1"), { type: "delete", chatId: "a", draftId: "b" }]);
   assert.deepEqual([state.activeId, state.chats.map((c) => c.id)], ["b", ["b"]]);

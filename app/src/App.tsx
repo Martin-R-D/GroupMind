@@ -39,6 +39,7 @@ export function App() {
         onOpenSidebar={() => setSidebarOpen(true)}
         onSetProvider={(provider) => chats.setProvider(active.id, provider)}
         models={chats.models[active.provider]}
+        limits={chats.limits[active.provider]}
         onSetModelSettings={(settings) => chats.setModelSettings(active.id, settings)}
         onAsk={(question) => chats.ask(active, question)}
         onStop={chats.stop}

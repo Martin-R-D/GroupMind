@@ -1,3 +1,4 @@
+import type { LimitWindow } from "./limits.ts";
 import { CANCELLED, CliProcess, errorEvent, WRONG_SESSION } from "./cli-process.ts";
 import type {
   ModelOption,
@@ -13,6 +14,7 @@ import type {
 export type CliEvent =
   | { type: "session"; sessionId: string }
   | { type: "text"; text: string }
+  | { type: "limits"; windows: LimitWindow[] }
   | { type: "done"; usage: Usage }
   | { type: "error"; message: string };
 
@@ -70,6 +72,8 @@ export abstract class CliProvider implements Provider {
           } else if (event.type === "text") {
             fullText += event.text;
             yield { type: "text.delta", text: event.text };
+          } else if (event.type === "limits") {
+            yield { type: "limits", windows: event.windows };
           } else if (event.type === "done") {
             usage = event.usage;
           } else {

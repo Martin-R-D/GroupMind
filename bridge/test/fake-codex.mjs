@@ -21,6 +21,7 @@ function runTurn() {
     send({ method: "item/agentMessage/delta", params: { turnId: "turn-1", itemId, delta } });
   }
   for (const [input, output] of script.usage ?? []) usage("turn-1", input, output);
+  for (const rateLimits of script.limits ?? []) send({ method: "account/rateLimits/updated", params: { rateLimits } });
   if (!script.hang) complete(script.error ? "failed" : "completed", script.error);
 }
 
