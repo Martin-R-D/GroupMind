@@ -1,0 +1,280 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/onest";
+@import "@fontsource-variable/unbounded";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  color-scheme: light;
+  --background: #edf3f2;
+  --sidebar: #dde8e6;
+  --panel: #ffffff;
+  --foreground: #0f2a2e;
+  --muted-foreground: #47666a;
+  --border: #bfd1cf;
+  --accent: #cbdcda;
+  --ring: #a8521a;
+  --destructive: #b3372f;
+  --code: #f1f6f5;
+
+  /* The colour of the person who asks. Their question and its answer share it. */
+  --asker: #ffb084;
+  --asker-foreground: #2e1608;
+  --answer: #fff6f0;
+
+  --syntax-keyword: #a03e1c;
+  --syntax-string: #23704f;
+  --syntax-name: #1f5f94;
+  --syntax-comment: #5b7579;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0f2a2e;
+  --sidebar: #0b2125;
+  --panel: #173a3f;
+  --foreground: #eaf2ef;
+  --muted-foreground: #9dbab8;
+  --border: #2a5157;
+  --accent: #1f484e;
+  --ring: #ffb084;
+  --destructive: #ff9d94;
+  --code: #0b2125;
+  --answer: #1b3537;
+
+  --syntax-keyword: #ffb084;
+  --syntax-string: #a5dbb4;
+  --syntax-name: #8cc8ff;
+  --syntax-comment: #8aa8a8;
+}
+
+@theme inline {
+  --font-sans: "Onest Variable", sans-serif;
+  --font-display: "Unbounded Variable", sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-sidebar: var(--sidebar);
+  --color-panel: var(--panel);
+  --color-popover: var(--panel);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--asker);
+  --color-primary-foreground: var(--asker-foreground);
+  --color-muted: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--border);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans text-[15px] leading-relaxed;
+    overflow: hidden;
+  }
+  button {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--asker) 45%, transparent);
+  }
+}
+
+/* A question sits on top of its answer, and the two are drawn as one shape. */
+.question {
+  position: relative;
+  width: fit-content;
+  max-width: 82%;
+  margin-left: auto;
+  padding: 0.625rem 1.125rem;
+  border-radius: 1.25rem 1.25rem 0 0;
+  background: var(--asker);
+  color: var(--asker-foreground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.question::before {
+  content: "";
+  position: absolute;
+  right: 100%;
+  bottom: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  background: radial-gradient(circle at 0 0, transparent 1.2rem, var(--asker) 1.25rem);
+}
+.question ::selection,
+.question::selection {
+  background: rgb(46 22 8 / 25%);
+}
+.answer {
+  padding: 1rem 1.25rem 1.125rem;
+  border: 2px solid var(--asker);
+  border-radius: 1.25rem 0 1.25rem 1.25rem;
+  background: var(--answer);
+}
+.answer-arriving {
+  animation: unfold 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes unfold {
+  from {
+    clip-path: inset(0 0 100% 40%);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+.caret,
+.streaming > :last-child:not(pre, ul, ol, table, .table-scroll)::after,
+.streaming > :is(ul, ol):last-child > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 1.05em;
+  margin-left: 0.25rem;
+  border-radius: 2px;
+  background: var(--asker);
+  vertical-align: text-bottom;
+  animation: blink 1.1s steps(2, jump-none) infinite;
+}
+@keyframes blink {
+  to {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.markdown {
+  overflow-wrap: anywhere;
+}
+.markdown > * + * {
+  margin-top: 0.75rem;
+}
+.markdown :is(h1, h2, h3, h4) {
+  font-weight: 650;
+  line-height: 1.3;
+}
+.markdown > :is(h1, h2, h3, h4):not(:first-child) {
+  margin-top: 1.25rem;
+}
+.markdown h1 {
+  font-size: 1.3rem;
+}
+.markdown h2 {
+  font-size: 1.15rem;
+}
+.markdown :is(ul, ol) {
+  padding-left: 1.4rem;
+}
+.markdown ul {
+  list-style: disc;
+}
+.markdown ol {
+  list-style: decimal;
+}
+.markdown li + li,
+.markdown li > :is(ul, ol) {
+  margin-top: 0.25rem;
+}
+.markdown li::marker {
+  color: var(--muted-foreground);
+}
+.markdown a {
+  text-decoration: underline;
+  text-decoration-color: var(--asker);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+.markdown blockquote {
+  padding-left: 1rem;
+  border-left: 3px solid var(--border);
+  color: var(--muted-foreground);
+}
+.markdown hr {
+  border-color: var(--border);
+}
+.markdown code {
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.35rem;
+  background: var(--code);
+  font-size: 0.875em;
+}
+.markdown pre {
+  overflow-x: auto;
+  padding: 0.875rem 1rem;
+  border-radius: 0.625rem;
+  background: var(--code);
+  line-height: 1.55;
+}
+.markdown pre code {
+  padding: 0;
+  background: none;
+  overflow-wrap: normal;
+}
+.markdown .table-scroll {
+  overflow-x: auto;
+}
+.markdown :is(th, td) {
+  padding: 0.4rem 0.9rem 0.4rem 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+.markdown th {
+  font-weight: 650;
+}
+
+.hljs-keyword,
+.hljs-built_in,
+.hljs-selector-tag,
+.hljs-tag,
+.hljs-literal {
+  color: var(--syntax-keyword);
+}
+.hljs-string,
+.hljs-number,
+.hljs-regexp,
+.hljs-addition {
+  color: var(--syntax-string);
+}
+.hljs-title,
+.hljs-name,
+.hljs-attr,
+.hljs-attribute,
+.hljs-type,
+.hljs-variable {
+  color: var(--syntax-name);
+}
+.hljs-comment,
+.hljs-quote,
+.hljs-meta,
+.hljs-deletion {
+  color: var(--syntax-comment);
+}

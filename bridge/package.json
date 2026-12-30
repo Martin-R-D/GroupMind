@@ -1,0 +1,22 @@
+{
+  "name": "groupmind-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test test/*.test.ts",
+    "chat": "node src/chat.ts"
+  },
+  "dependencies": {
+    "cross-spawn": "^7.1.2"
+  },
+  "devDependencies": {
+    "@types/cross-spawn": "^6.0.6",
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2"
+  }
+}
