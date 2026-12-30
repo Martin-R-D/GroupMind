@@ -26,8 +26,8 @@ export function useSession() {
       void session.signOut();
       setState({ status: "signedOut" });
     },
-    /** The server no longer accepts the session. */
-    expired: () => {
+    /** The session expired, or the account was deleted. */
+    ended: () => {
       session.forget();
       setState({ status: "signedOut" });
     },

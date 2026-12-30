@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, notExists, sql } from "drizzle-orm";
 import type { Database } from "./database.ts";
 import type {
   Answer,
@@ -10,7 +10,7 @@ import type {
   SubmitAccepted,
   SubmitChatMessage,
 } from "./protocol.ts";
-import { chatMembers, chats, messages } from "./schema.ts";
+import { chatMembers, chats, messages, user } from "./schema.ts";
 
 const PAGE_SIZE = 50;
 
@@ -77,6 +77,31 @@ export class Chats {
       .where(and(isMember(userId, chatId), eq(chatMembers.role, "host")));
     const deleted = await this.db.delete(chats).where(inArray(chats.id, hosted)).returning();
     if (deleted.length === 0) throw chatNotFound();
+  }
+
+  /** Deletes the person. Their messages stay in the chats of others, without an author. */
+  async deletePerson(userId: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const joined = tx.select({ id: chatMembers.chatId }).from(chatMembers).where(eq(chatMembers.userId, userId));
+      // Always in the same order, so two people who leave at once cannot block each other
+      await tx.select().from(chats).where(inArray(chats.id, joined)).orderBy(chats.id).for("update");
+      const left = await tx.delete(chatMembers).where(eq(chatMembers.userId, userId)).returning();
+
+      const members = tx.select().from(chatMembers).where(eq(chatMembers.chatId, chats.id));
+      await tx.delete(chats).where(and(inArray(chats.id, left.map((member) => member.chatId)), notExists(members)));
+
+      const hosted = left.filter((member) => member.role === "host").map((member) => member.chatId);
+      const newHosts = await tx
+        .selectDistinctOn([chatMembers.chatId])
+        .from(chatMembers)
+        .where(inArray(chatMembers.chatId, hosted))
+        .orderBy(chatMembers.chatId, desc(eq(chatMembers.role, "admin")), chatMembers.joinedAt);
+      for (const member of newHosts) {
+        await tx.update(chatMembers).set({ role: "host" }).where(isMember(member.userId, member.chatId));
+      }
+
+      await tx.delete(user).where(eq(user.id, userId));
+    });
   }
 
   /** The newest questions before a sequence number, with their answers. */

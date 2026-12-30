@@ -8,10 +8,10 @@ import { useChats } from "./lib/use-chats.ts";
 import { useSession } from "./lib/use-session.ts";
 
 export function App() {
-  const { state, retry, signedIn, signOut, expired } = useSession();
+  const { state, retry, signedIn, signOut, ended } = useSession();
 
   if (state.status === "signedIn") {
-    return <Chats key={state.user.id} user={state.user} onSignOut={signOut} onSessionExpired={expired} />;
+    return <Chats key={state.user.id} user={state.user} onSignOut={signOut} onSessionEnded={ended} />;
   }
   if (state.status === "signedOut") return <SignIn onSignedIn={signedIn} />;
   if (state.status === "loading") return null;
@@ -26,11 +26,11 @@ export function App() {
 interface ChatsProps {
   user: User;
   onSignOut: () => void;
-  onSessionExpired: () => void;
+  onSessionEnded: () => void;
 }
 
-function Chats({ user, onSignOut, onSessionExpired }: ChatsProps) {
-  const chats = useChats(user, onSessionExpired);
+function Chats({ user, onSignOut, onSessionEnded }: ChatsProps) {
+  const chats = useChats(user, onSessionEnded);
   const [sidebarOpen, setSidebarOpen] = useState(false); // only matters in narrow windows
   const active = chats.chats.find((chat) => chat.id === chats.activeId)!;
 
@@ -63,6 +63,7 @@ function Chats({ user, onSignOut, onSessionExpired }: ChatsProps) {
           chats.stopAll();
           onSignOut();
         }}
+        onDeleteAccount={chats.deleteAccount}
       />
       <ChatView
         key={active.id}

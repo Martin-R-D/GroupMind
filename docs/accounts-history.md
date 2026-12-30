@@ -17,6 +17,7 @@ Build step 3: people sign in, and their chats are saved on our server instead of
 | Request | Does |
 |---|---|
 | `/api/auth/*` | Better Auth: sign up, sign in, session, sign out |
+| `POST /api/account/delete` | Deletes the account, needs the password |
 | `GET /api/chats` | The person's chats, newest first, without messages |
 | `PUT /api/chats/:chatId` | Creates a chat, or changes its title, AI, model or effort |
 | `DELETE /api/chats/:chatId` | Deletes a chat for everyone (host only) |
@@ -27,6 +28,7 @@ Build step 3: people sign in, and their chats are saved on our server instead of
 ## App and bridge
 
 - Sign-in screen before the chats. The session is kept until the person signs out or it expires.
+- The account menu has "Sign out" and "Delete account". Messages of a deleted person stay in group chats as "Unknown".
 - The app talks to the server directly. The bridge only runs the AI.
 - A question is saved on the server first, then sent to the AI. The answer is saved when it ends.
 - The bridge no longer stores chats, only the AI session of each user and chat.

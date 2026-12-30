@@ -1,4 +1,5 @@
 import type { HttpBindings } from "@hono/node-server";
+import { isAPIError } from "better-auth/api";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -7,7 +8,7 @@ import { z } from "zod";
 import { APP_ORIGINS, CLIENT_IP_HEADER, type Auth } from "./auth.ts";
 import { ChatError, type Chats } from "./chats.ts";
 import type { ErrorCode, Failure } from "./protocol.ts";
-import { answer, before, chatSettings, submitChatMessage, uuid } from "./validation.ts";
+import { answer, before, chatSettings, deleteAccount, submitChatMessage, uuid } from "./validation.ts";
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
@@ -33,6 +34,20 @@ export function createApp(auth: Auth, chats: Chats) {
     if (!session) throw new ChatError("unauthorized", "You are not signed in");
     c.set("userId", session.user.id);
     await next();
+  });
+
+  app.post("/api/account/delete", async (c) => {
+    const body = deleteAccount.parse(await c.req.json());
+    try {
+      await auth.api.verifyPassword({ headers: c.req.raw.headers, body });
+    } catch (error) {
+      if (isAPIError(error) && error.body?.code === "INVALID_PASSWORD") {
+        throw new ChatError("invalid", "The password is wrong");
+      }
+      throw error;
+    }
+    await chats.deletePerson(c.var.userId);
+    return c.body(null, 204);
   });
 
   app.get("/api/chats", async (c) => c.json(await chats.list(c.var.userId)));

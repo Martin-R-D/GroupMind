@@ -29,8 +29,8 @@ interface MessageBase {
   /** Order in the chat: 1, 2, 3 ... */
   sequence: number;
   createdAt: string;
-  /** The author, or the person whose AI answered. */
-  userId: string;
+  /** The author, or the person whose AI answered. Null if they deleted their account. */
+  userId: string | null;
   text: string;
 }
 

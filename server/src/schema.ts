@@ -105,7 +105,8 @@ export const messages = pgTable(
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     chatId: uuid("chat_id").notNull().references(() => chats.id, { onDelete: "cascade" }),
     sequence: integer("sequence").notNull(),
-    userId: text("user_id").notNull().references(() => user.id),
+    /** Null after the person deleted their account. */
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
     author: text("author", { enum: ["human", "ai"] }).notNull(),
     text: text("text").notNull(),
     createdAt: time("created_at").notNull().defaultNow(),
@@ -124,5 +125,6 @@ export const messages = pgTable(
   (table) => [
     unique().on(table.chatId, table.sequence),
     unique().on(table.chatId, table.userId, table.clientMessageId),
+    index().on(table.userId),
   ],
 );

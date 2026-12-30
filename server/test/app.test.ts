@@ -9,7 +9,7 @@ import { createApp } from "../src/app.ts";
 import { createAuth } from "../src/auth.ts";
 import { Chats } from "../src/chats.ts";
 import { MIGRATIONS } from "../src/database.ts";
-import { messages } from "../src/schema.ts";
+import { chatMembers, messages } from "../src/schema.ts";
 
 const db = drizzle(new PGlite());
 await migrate(db, { migrationsFolder: MIGRATIONS });
@@ -144,6 +144,60 @@ test("nobody can read or change the chat of someone else", async () => {
   assert.equal((await history(ivan, chatId)).messages.length, 1);
   const chats = (await call("GET", "/api/chats", { token: ivan })).body;
   assert.equal(chats.find((chat: any) => chat.id === chatId).title, "Rila");
+});
+
+test("deleting an account needs the password", async () => {
+  const token = await signUp("nikola");
+  await newChat(token);
+  for (const body of [{ password: "wrong password" }, { password: "" }, {}]) {
+    const result = await call("POST", "/api/account/delete", { token, body });
+    assert.deepEqual([result.status, result.body.error.code], [400, "invalid"]);
+  }
+  assert.equal((await call("GET", "/api/chats", { token })).body.length, 1);
+});
+
+test("a deleted person leaves their messages in group chats, without a name", async () => {
+  const names = ["host", "early", "admin", "late"];
+  const tokens = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await signUp(name)])));
+  const idOf = async (name: string) =>
+    (await call("GET", "/api/auth/get-session", { token: tokens[name] })).body.user.id as string;
+  const join = async (chatId: string, name: string, role: "admin" | "member", day: number) =>
+    db.insert(chatMembers).values({ chatId, userId: await idOf(name), role, provider: "claude", joinedAt: new Date(2030, 0, day) });
+  const hostOf = async (chatId: string) =>
+    (await db.select().from(chatMembers).where(eq(chatMembers.chatId, chatId))).filter((m) => m.role === "host").map((m) => m.userId);
+
+  const alone = await newChat(tokens.host);
+  await submit(tokens.host, question(alone));
+  const withAdmin = await newChat(tokens.host);
+  await join(withAdmin, "early", "member", 1);
+  await join(withAdmin, "admin", "admin", 2);
+  const withoutAdmin = await newChat(tokens.host);
+  await join(withoutAdmin, "late", "member", 2);
+  await join(withoutAdmin, "early", "member", 1);
+  const notHost = await newChat(tokens.early);
+  await join(notHost, "host", "admin", 1);
+
+  const { messageId } = (await submit(tokens.host, question(withAdmin, "From the host"))).body;
+  await saveAnswer(tokens.host, messageId, done("From their AI"));
+  await submit(tokens.early, question(withAdmin, "From early"));
+
+  const removed = await call("POST", "/api/account/delete", { token: tokens.host, body: { password: "correct horse" } });
+  assert.equal(removed.status, 204);
+  assert.equal((await call("GET", "/api/chats", { token: tokens.host })).status, 401);
+
+  const { messages: left } = await history(tokens.early, withAdmin);
+  assert.deepEqual(left.map((m: any) => [m.text, m.userId]), [
+    ["From the host", null], ["From their AI", null], ["From early", await idOf("early")],
+  ]);
+  assert.equal(left[1].inReplyToMessageId, messageId);
+  assert.equal((await db.select().from(messages).where(eq(messages.chatId, alone))).length, 0);
+  assert.deepEqual(await hostOf(withAdmin), [await idOf("admin")]);
+  assert.deepEqual(await hostOf(withoutAdmin), [await idOf("early")]);
+  assert.deepEqual(await hostOf(notHost), [await idOf("early")]);
+
+  // The email is free again, and the new account sees nothing of the old one
+  const again = await signUp("host");
+  assert.deepEqual((await call("GET", "/api/chats", { token: again })).body, []);
 });
 
 test("a question and its answer are two linked messages in order", async () => {

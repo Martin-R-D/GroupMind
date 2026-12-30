@@ -15,6 +15,13 @@
       "when": 1798628015272,
       "tag": "0001_answer_link",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798628232694,
+      "tag": "0002_delete_account",
+      "breakpoints": true
     }
   ]
 }

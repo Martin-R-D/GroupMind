@@ -1,9 +1,10 @@
-import { Ellipsis, LogOut, Moon, Plus, Sun } from "lucide-react";
+import { CircleUserRound, Ellipsis, Moon, Plus, Sun } from "lucide-react";
 import { cn } from "cn";
 import { useState } from "react";
 import type { User } from "../../../server/src/protocol.ts";
 import type { Chat, State } from "../lib/state.ts";
 import { applyTheme, savedTheme } from "../lib/theme.ts";
+import { DeleteAccountDialog } from "./DeleteAccountDialog.tsx";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,13 +31,15 @@ interface Props {
   onDelete: (chat: Chat) => void;
   onRetryList: () => void;
   onSignOut: () => void;
+  onDeleteAccount: (password: string) => Promise<void>;
 }
 
 export function Sidebar(props: Props) {
   const { chats, list, user, activeId, open } = props;
-  const { onClose, onNew, onOpen, onRename, onDelete, onRetryList, onSignOut } = props;
+  const { onClose, onNew, onOpen, onRename, onDelete, onRetryList, onSignOut, onDeleteAccount } = props;
   const [renamingId, setRenamingId] = useState<string>();
   const [deleting, setDeleting] = useState<Chat>();
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   return (
     <>
@@ -130,16 +133,23 @@ export function Sidebar(props: Props) {
 
         <div className="flex flex-col">
           <ThemeButton />
-          <Button
-            variant="ghost"
-            className="text-muted-foreground justify-start"
-            title={`Signed in as ${user.email}`}
-            onClick={onSignOut}
-          >
-            <LogOut /> <span className="truncate">Sign out {user.name}</span>
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" className="text-muted-foreground justify-start" title={user.email}>
+                <CircleUserRound /> <span className="truncate">{user.name}</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" align="start">
+              <DropdownMenuItem onSelect={onSignOut}>Sign out</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={() => setDeletingAccount(true)}>
+                Delete account
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </aside>
+
+      <DeleteAccountDialog open={deletingAccount} onOpenChange={setDeletingAccount} onDelete={onDeleteAccount} />
 
       <AlertDialog open={!!deleting} onOpenChange={(isOpen) => !isOpen && setDeleting(undefined)}>
         <AlertDialogContent className="bg-panel">

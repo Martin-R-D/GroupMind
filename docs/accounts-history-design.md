@@ -8,6 +8,7 @@ Companion to `accounts-history.md` (short reference), `database-model.md` (table
 
 **Functional**
 - A person creates an account, signs in and stays signed in.
+- A person can delete their account without breaking the chats of others.
 - Chats, questions and answers are saved on the server and appear on every computer of that person.
 - Long chats load in pages.
 - A failed question can be tried again without appearing twice.
@@ -83,6 +84,7 @@ Better Auth with email and password. It owns the tables `user`, `session`, `acco
 - **30 days**, extended while the app is used.
 - **Limited attempts.** Sign-in is slowed down per address. The server sets the address itself, so a client cannot forge it.
 - **Only the app's origins** may call the server from a web page.
+- **Deleting the account** is our own route and not the one of Better Auth. Ours always asks for the password, and deletes the chats and the person in one transaction.
 
 ## 5. Database: `schema.ts`
 
@@ -103,6 +105,7 @@ The full model, with all columns, connections and decisions, is in [`database-mo
 - **Membership is checked in every method.** A missing chat and a chat of someone else give the same "not found".
 - **`submit`** locks the chat row, looks for the same `clientMessageId`, and only then takes the next `sequence`. A repeated question returns the first result, and different content under the same ID is a conflict.
 - **`saveAnswer`** is allowed only for the author of the question. A failed or stopped answer can be replaced, a finished one cannot.
+- **`deletePerson`** locks the person's chats, leaves them, deletes the ones without members, gives hosted ones a new host and deletes the person. See `database-model.md`, section 6.
 - **`history`** pages over questions and then adds their answers, so the two are never split.
 
 ## 7. API contract: `app.ts` and `validation.ts`
@@ -111,6 +114,7 @@ All bodies are JSON. Everything except `/api/auth/*` needs `Authorization: Beare
 
 | Request | Body | Success | Can be repeated |
 |---|---|---|---|
+| `POST /api/account/delete` | `{ password }` | 204 | The second time gives 401 |
 | `GET /api/chats` | | `ChatSummary[]` | Yes |
 | `PUT /api/chats/:chatId` | `ChatSettings` | 204 | Yes, same result |
 | `DELETE /api/chats/:chatId` | | 204 | The second time gives 404 |
@@ -143,6 +147,7 @@ Details in `use-chats.ts`:
 - **One queue per chat.** Requests of a chat run one after another, so a chat exists before its first message.
 - **Answers are retried** for about half a minute. After that the answer is marked as not saved.
 - **Stop while the question is being saved** ends it before the AI is asked.
+- **Deleting the account** also removes the AI session files of all their chats on this computer.
 - **Signing out** stops running answers and drops waiting requests, so nothing is sent in the name of the next person.
 
 ## 9. The bridge
@@ -157,13 +162,14 @@ It no longer stores chats: `chat-history.ts`, `listChats` and `saveChat` are gon
 | Server unreachable when asking | The AI is not asked, "Try again" on the question |
 | Answer cannot be saved | Retried, then marked as not saved |
 | Rename or model change fails | A notice; saved with the next question |
+| Wrong password when deleting the account | Shown in the dialog, nothing is deleted |
 | Session expired | Back to the sign-in screen |
 | App closed during an answer | The question stays, shown as "Stopped" |
 | Database connection dropped by Neon | The pool opens a new one |
 
 ## 11. Testing
 
-- `server/test/app.test.ts` calls the real HTTP app with a real PostgreSQL in memory (PGlite). It covers sign-in, access of other people, retries, simultaneous messages, pages and invalid input.
+- `server/test/app.test.ts` calls the real HTTP app with a real PostgreSQL in memory (PGlite). It covers sign-in, deleting an account, access of other people, retries, simultaneous messages, pages and invalid input.
 - `app/test/state.test.ts` covers the reducer, including server messages to exchanges.
 - `bridge/test/` still uses the fake CLIs.
 
@@ -185,6 +191,7 @@ Checked by hand once: the whole interface in a headless browser with a fake AI, 
 | 10 | No repository layer | Less code, transactions stay visible | `Chats` depends on Drizzle |
 | 11 | Migrations at start | Nothing to forget | Needs a separate step with several servers |
 | 12 | PGlite for tests | Real SQL, no setup | A few seconds to start |
+| 13 | Messages of a deleted person stay as "Unknown" | Group chats stay complete | The text can still contain personal details |
 
 ## 13. Scale and reliability
 
@@ -208,7 +215,9 @@ Checked by hand once: the whole interface in a headless browser with a fake AI, 
 - **Token storage.** Move it to the system keychain if the app ever shows untrusted HTML.
 - **AI memory on a second computer.** The chat is visible, but the AI starts without it until step 5.
 - **One database for everything.** Development uses Neon's `production` branch. Make a `dev` branch before real users join.
-- **Deleting an account** is not possible yet, see `database-model.md`.
+- **"Unknown"** is not visible yet, because the app shows no author names until group chat (step 4).
+- **Traces on the computer.** Claude Code and Codex keep their own history of conversations. Deleting a chat or an account removes only our session files.
+- **Password guesses when deleting an account** are not limited, unlike sign-in. They need a valid session first.
 - **Old local chats** (`chat.json`) stay on disk but are not read.
 
 ## 15. Reading order for the code

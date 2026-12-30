@@ -35,7 +35,7 @@ async function withRetries(task: () => Promise<unknown>): Promise<void> {
   }
 }
 
-export function useChats(user: User, onSessionExpired: () => void) {
+export function useChats(user: User, onSessionEnded: () => void) {
   const [state, dispatch] = useReducer(reducer, undefined, () => initialState(newId()));
   const [listening, setListening] = useState(false);
   /** The last change that could not be saved. */
@@ -60,7 +60,7 @@ export function useChats(user: User, onSessionExpired: () => void) {
 
   const failed = (error: unknown) => {
     console.error(error);
-    if (error instanceof ApiError && error.code === "unauthorized" && signedIn.current) onSessionExpired();
+    if (error instanceof ApiError && error.code === "unauthorized" && signedIn.current) onSessionEnded();
   };
 
   const enqueue = (chatId: string, task: () => Promise<void>) => {
@@ -262,6 +262,13 @@ export function useChats(user: User, onSessionExpired: () => void) {
         dispatch({ type: "delete", chatId: chat.id, draftId: newId() });
         void post({ type: "deleteChat", userId: user.id, chatId: chat.id });
       }),
+    /** Fails with a message for the person, for example if the password is wrong. */
+    deleteAccount: async (password: string) => {
+      const chats = await api.listChats(); // includes chats this window has not loaded
+      await api.deleteAccount(password);
+      for (const { id: chatId } of chats) void post({ type: "deleteChat", userId: user.id, chatId });
+      onSessionEnded();
+    },
   };
 }
 

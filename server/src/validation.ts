@@ -10,6 +10,8 @@ const text = (maxLength: number) => z.string().max(maxLength).transform((value) 
 export const uuid = z.uuid();
 export const before = z.coerce.number().int().positive().optional();
 
+export const deleteAccount = z.strictObject({ password: z.string().min(1).max(200) });
+
 export const chatSettings = z.strictObject({
   title: text(200).refine((title) => title.trim() !== "", "The title is empty"),
   provider,

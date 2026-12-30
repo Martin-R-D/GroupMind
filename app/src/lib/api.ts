@@ -54,6 +54,7 @@ async function request<T>(method: string, path: string, body?: object): Promise<
 }
 
 export const api = {
+  deleteAccount: (password: string) => request<void>("POST", "/api/account/delete", { password }),
   listChats: () => request<ChatSummary[]>("GET", "/api/chats"),
   saveChat: (chatId: string, settings: ChatSettings) => request<void>("PUT", `/api/chats/${chatId}`, settings),
   deleteChat: (chatId: string) => request<void>("DELETE", `/api/chats/${chatId}`),
