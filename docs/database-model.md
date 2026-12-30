@@ -73,7 +73,7 @@ erDiagram
         text client_message_id "human"
         text mode "human"
         text context_strategy "human, nullable"
-        uuid in_reply_to_message_id UK "ai"
+        uuid in_reply_to_message_id FK, UK "ai"
         text provider "ai"
         text status "ai"
         text error_kind "ai, nullable"
@@ -103,7 +103,7 @@ The diagram leaves out some columns of the account tables: the OAuth tokens in `
 | `chat_members.user_id` | `user.id` | many to one | **Refused** |
 | `messages.chat_id` | `chats.id` | many to one | Messages are deleted |
 | `messages.user_id` | `user.id` | many to one | **Refused** |
-| `messages.in_reply_to_message_id` | `messages.id` | one to zero or one | No foreign key, see section 7 |
+| `messages.in_reply_to_message_id` | `messages.id` | one to zero or one | The answer is deleted with its question |
 
 - **People and chats are many to many**, through `chat_members`. That row is also the permission: without it, the chat does not exist for that person.
 - **Deleting a chat deletes everything in it.** Deleting a person who is in a chat or wrote a message is refused, because it would leave holes in the chats of others.
@@ -156,8 +156,9 @@ These rules hold even if the server code has a bug or two requests arrive togeth
 | `messages (chat_id, sequence)` unique | Two messages in the same place |
 | `messages (chat_id, user_id, client_message_id)` unique | A retry creating a second question |
 | `messages.in_reply_to_message_id` unique | Two answers to one question |
+| `messages.in_reply_to_message_id` foreign key | An answer without a question |
 
-PostgreSQL allows many nulls in a unique key, so the last two apply only to the kind of message that uses the column.
+PostgreSQL allows many nulls in a unique key, so the keys for retries and answers apply only to the kind of message that uses the column.
 
 The server guarantees the rest (`chats.ts`, `validation.ts`): membership, allowed values, columns that belong to the other kind of message, and that a finished answer never changes.
 
@@ -200,7 +201,7 @@ Every index of `messages` also enforces a rule from section 4, so none exists on
 | 6 | The database makes message IDs, the app sends `client_message_id` | Retries are safe and the client does not control identity (ADR-001) | Two IDs per question |
 | 7 | The app makes chat IDs | Drafts and local AI sessions need one before saving | The server must check membership, never the ID |
 | 8 | `text` columns for fixed values, checked by the server | A new value needs no migration | Wrong values are possible through direct SQL |
-| 9 | No foreign key on `in_reply_to_message_id` | The server only sets it after finding the question, and both are deleted with the chat | Direct SQL could leave an answer without a question |
+| 9 | An answer is deleted with its question | An answer alone makes no sense | Deleting single questions later also removes what the AI said |
 | 10 | Deleting a person is refused while they have chats | Chats of others stay complete | "Delete my account" needs its own design |
 | 11 | Only the kind of an AI error is saved | Error texts can contain local paths | Less detail for debugging |
 | 12 | AI session IDs are not in the database | They only work on the computer that made them | A new computer starts a new AI session |
@@ -229,4 +230,4 @@ Never edit a migration that was already applied.
 | 5 - shared memory | How far each person's AI has read, probably in `chat_members`; excluded messages and people |
 | 6 - queue | State of waiting AI requests |
 
-To revisit: account deletion, database checks for the fixed values, a foreign key for answers, and search in messages.
+To revisit: account deletion, database checks for the fixed values, and search in messages.

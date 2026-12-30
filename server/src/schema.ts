@@ -1,5 +1,16 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, pgTable, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import {
+  type AnyPgColumn,
+  boolean,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from "drizzle-orm/pg-core";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
 
@@ -103,7 +114,9 @@ export const messages = pgTable(
     mode: text("mode", { enum: ["human_only", "ask_ai"] }),
     contextStrategy: text("context_strategy", { enum: ["full", "summary", "skip"] }),
 
-    inReplyToMessageId: uuid("in_reply_to_message_id").unique(),
+    inReplyToMessageId: uuid("in_reply_to_message_id")
+      .unique()
+      .references((): AnyPgColumn => messages.id, { onDelete: "cascade" }),
     provider: text("provider", { enum: ["claude", "codex"] }),
     status: text("status", { enum: ["done", "stopped", "error"] }),
     errorKind: text("error_kind"),

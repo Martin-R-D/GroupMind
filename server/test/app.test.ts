@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { createApp } from "../src/app.ts";
 import { createAuth } from "../src/auth.ts";
 import { Chats } from "../src/chats.ts";
 import { MIGRATIONS } from "../src/database.ts";
+import { messages } from "../src/schema.ts";
 
 const db = drizzle(new PGlite());
 await migrate(db, { migrationsFolder: MIGRATIONS });
@@ -157,6 +159,22 @@ test("a question and its answer are two linked messages in order", async () => {
   assert.equal(messages[0].clientMessageId, asked.clientMessageId);
   assert.equal(messages[1].inReplyToMessageId, ack.messageId);
   assert.equal(messages[0].userId, messages[1].userId);
+});
+
+test("the database refuses an answer without a question, and deletes both with the chat", async () => {
+  const token = await signUp("elena");
+  const chatId = await newChat(token);
+  const { messageId } = (await submit(token, question(chatId))).body;
+  const saved = (await saveAnswer(token, messageId, done("Hello"))).body;
+  const rows = () => db.select().from(messages).where(eq(messages.chatId, chatId));
+
+  const { userId } = saved;
+  const orphan = { chatId, sequence: 3, userId, author: "ai" as const, text: "", inReplyToMessageId: randomUUID() };
+  await assert.rejects(db.insert(messages).values(orphan), (error: any) => error.cause.code === "23503");
+  assert.equal((await rows()).length, 2);
+
+  assert.equal((await call("DELETE", `/api/chats/${chatId}`, { token })).status, 204);
+  assert.equal((await rows()).length, 0);
 });
 
 test("sending a question again does not duplicate it", async () => {
