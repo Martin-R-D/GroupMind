@@ -1,0 +1,175 @@
+# Accounts and History: Design and Walkthrough
+
+How people sign in to GroupMind and how their chats are saved. Covers the whole `feat/accounts-history` branch: the server, the database, sign-in and the changes in the app and the bridge. The server code is in `server/src/`.
+
+Companion to `accounts-history.md` (short reference) and `adr_002.md` (message format). This document explains the decisions and the order to read the code in.
+
+## 1. Requirements
+
+**Functional**
+- A person creates an account, signs in and stays signed in.
+- Chats, questions and answers are saved on the server and appear on every computer of that person.
+- Long chats load in pages.
+- A failed question can be tried again without appearing twice.
+
+**Non-functional**
+- Nobody can read or change a chat they are not in.
+- A lost connection never silently loses a message.
+- Testable without a real database or account.
+
+**Constraints**
+- The AI still runs on the person's computer, on their own plan.
+- The next steps (group chat, shared memory) must fit without rebuilding this one.
+
+## 2. High-level design
+
+```text
+ Desktop app (React)
+   |                    \
+   | HTTP + bearer token  \  JSON lines
+   v                       v
+ Server (Hono)            Bridge (Node)
+   |  app.ts: session, input     |
+   v                             v
+ Chats  (rules)           Claude Code / Codex
+   |
+   v
+ PostgreSQL (Neon, Drizzle)
+```
+
+Data flow for one question:
+
+1. The app shows the question and saves the chat settings, if the server does not have them yet.
+2. `POST /api/messages` saves the question. The server answers with its message ID.
+3. Only then the app sends the question to the bridge, and the answer streams in.
+4. When the answer ends, `PUT /api/messages/:id/answer` saves it.
+
+If step 2 fails, the AI is not asked and the person sees "Try again".
+
+## 3. Architecture pattern
+
+The same ports and adapters idea as in the bridge, but lighter:
+
+| Pattern term | In this code |
+|---|---|
+| Core / use cases | `Chats` in `chats.ts` |
+| Incoming adapter | `app.ts` (HTTP), later Socket.IO |
+| Outgoing side | Drizzle, used directly by `Chats` |
+| Test adapter | PGlite, a real PostgreSQL in memory |
+
+There is no repository interface between `Chats` and Drizzle. The rules depend on transactions and row locks, so hiding the database would only add code. Tests swap the database driver instead.
+
+## 4. Accounts: `auth.ts`
+
+Better Auth with email and password. It owns the tables `user`, `session`, `account` and `verification`, and hashes the passwords.
+
+- **Bearer token instead of a cookie.** The app does not run on the server's domain, so a cookie would be a third-party cookie. The token comes in the `set-auth-token` header and is signed. Unsigned tokens are refused.
+- **30 days**, extended while the app is used.
+- **Limited attempts.** Sign-in is slowed down per address. The server sets the address itself, so a client cannot forge it.
+- **Only the app's origins** may call the server from a web page.
+
+## 5. Database: `schema.ts`
+
+```text
+user --< chat_members >-- chats --< messages
+                                      |  in_reply_to_message_id
+                                      +--> messages
+```
+
+- `chats` - title and `last_sequence`, the counter for message order.
+- `chat_members` - who is in the chat, their role, and their own AI, model and effort.
+- `messages` - people and AIs in one table. Unique keys do the important work:
+  - `(chat_id, sequence)` - one place per message
+  - `(chat_id, user_id, client_message_id)` - a retry cannot create a second question
+  - `in_reply_to_message_id` - one answer per question
+
+Migrations are made with `npm run migration` and run when the server starts.
+
+## 6. Rules: `chats.ts`
+
+- **Membership is checked in every method.** A missing chat and a chat of someone else give the same "not found".
+- **`submit`** locks the chat row, looks for the same `clientMessageId`, and only then takes the next `sequence`. A repeated question returns the first result, and different content under the same ID is a conflict.
+- **`saveAnswer`** is allowed only for the author of the question. A failed or stopped answer can be replaced, a finished one cannot.
+- **`history`** pages over questions and then adds their answers, so the two are never split.
+
+## 7. HTTP: `app.ts` and `validation.ts`
+
+Every route after `/api/auth/*` needs a session. Input is checked with strict Zod schemas, so an unknown field is an error instead of being ignored.
+
+Every failure has one form: `{ ok: false, error: { code, message, retryable } }`. Unexpected errors go to the server log, and the person only sees a general message.
+
+## 8. The app
+
+- `api.ts` - all requests, the token and `ApiError`. A failed connection becomes the code `offline`.
+- `use-session.ts` - loading, signed out, signed in or offline.
+- `use-chats.ts` - connects the server, the bridge and the state.
+- `state.ts` - pure reducer. It turns the two server messages into one `Exchange`, so the interface did not have to change.
+
+Details in `use-chats.ts`:
+- **One queue per chat.** Requests of a chat run one after another, so a chat exists before its first message.
+- **Answers are retried** for about half a minute. After that the answer is marked as not saved.
+- **Stop while the question is being saved** ends it before the AI is asked.
+- **Signing out** stops running answers and drops waiting requests, so nothing is sent in the name of the next person.
+
+## 9. The bridge
+
+It no longer stores chats: `chat-history.ts`, `listChats` and `saveChat` are gone. `send` and `deleteChat` now carry the `userId`, so two people on one computer have separate AI sessions.
+
+## 10. Error handling
+
+| Situation | Result |
+|---|---|
+| Server unreachable at start | "Can't reach the GroupMind server" with "Try again" |
+| Server unreachable when asking | The AI is not asked, "Try again" on the question |
+| Answer cannot be saved | Retried, then marked as not saved |
+| Rename or model change fails | A notice; saved with the next question |
+| Session expired | Back to the sign-in screen |
+| App closed during an answer | The question stays, shown as "Stopped" |
+| Database connection dropped by Neon | The pool opens a new one |
+
+## 11. Testing
+
+- `server/test/app.test.ts` calls the real HTTP app with a real PostgreSQL in memory (PGlite). It covers sign-in, access of other people, retries, simultaneous messages, pages and invalid input.
+- `app/test/state.test.ts` covers the reducer, including server messages to exchanges.
+- `bridge/test/` still uses the fake CLIs.
+
+## 12. Decision log
+
+| # | Decision | Why | Trade-off |
+|---|---|---|---|
+| 1 | The app talks to the server, not the bridge | The bridge stays a local AI runner | The app has two connections |
+| 2 | HTTP now, Socket.IO in step 4 | Nobody to send live messages to yet | One more transport later |
+| 3 | Payload of ADR-001 already used | Step 4 changes only the transport | More fields than needed today |
+| 4 | Save the question before asking the AI | A saved chat never misses a question | A short wait, and no offline use |
+| 5 | Email and password first | Works in a desktop app without redirects | No password reset without an email service |
+| 6 | Bearer token in `localStorage` | Simple, works on every system | Code running in the app window could read it |
+| 7 | AI settings on the member, not the chat | Everyone brings their own AI | One more join |
+| 8 | Sequence counter in the chat row | Clear order without gaps | Messages of one chat are written one by one |
+| 9 | Only the error kind is saved | Error texts can contain local paths | Less detail on another computer |
+| 10 | No repository layer | Less code, transactions stay visible | `Chats` depends on Drizzle |
+| 11 | Migrations at start | Nothing to forget | Needs a separate step with several servers |
+| 12 | PGlite for tests | Real SQL, no setup | A few seconds to start |
+
+## 13. Risks and what to revisit
+
+- **No password reset or email verification.** Needed before real users. Requires an email service.
+- **Server address.** `http://localhost:3000` is built into the app. A hosted server needs HTTPS, `VITE_SERVER_URL`, `BETTER_AUTH_URL` and the `csp` in `tauri.conf.json`.
+- **Attempt limits behind a proxy.** All people would share the address of the proxy. Read the proxy's header there.
+- **Token storage.** Move it to the system keychain if the app ever shows untrusted HTML.
+- **AI memory on a second computer.** The chat is visible, but the AI starts without it until step 5.
+- **Old local chats** (`chat.json`) stay on disk but are not read.
+
+## 14. Reading order for the code
+
+1. `server/src/protocol.ts` - what the app and the server exchange.
+2. `schema.ts` - the tables.
+3. `chats.ts` - the rules. The most important file.
+4. `validation.ts`, `app.ts` - the HTTP layer.
+5. `auth.ts`, `database.ts`, `main.ts` - setup.
+6. `app/src/lib/api.ts`, `use-session.ts` - the app side of the connection.
+7. `app/src/lib/state.ts`, `use-chats.ts` - state and saving.
+8. `server/test/app.test.ts` - the rules as examples.
+
+## 15. How to explain it in one minute
+
+"People sign in with email and password, and a small server saves their chats in PostgreSQL. A question is saved first, then the person's own AI answers on their computer, and the app saves the answer. Question and answer are two linked messages with a server-made order number, so the same tables will work for group chats. Every question has an ID made by the app, so trying again never creates a duplicate. The bridge only runs the AI now. Tests use a real PostgreSQL in memory, so no account is needed."
