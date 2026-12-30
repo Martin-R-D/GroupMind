@@ -2,7 +2,9 @@
 
 Build step 3: people sign in, and their chats are saved on our server instead of only on their computer. The server code is in `server/`.
 
-The message format is decided in [ADR-002](adr_002.md).
+- [Design and walkthrough](accounts-history-design.md) - how it works and why
+- [Database model](database-model.md) - tables, connections and key decisions
+- [ADR-002](adr_002.md) - message format and history pages
 
 ## Server
 
@@ -46,6 +48,10 @@ npm install
 cp .env.example .env
 ```
 
-Fill in `.env`, then run `npm run dev` in `server/` and `npm run dev` in `app/`.
+Fill in `.env`: the connection string from the Neon console and a random secret. Never commit this file.
+
+With access to our Neon project, the [Neon CLI](https://neon.com/docs/cli/install) can fill in the connection string: in `server/`, run `neon login`, `neon link --org-id <org> --project-id <project>` and `neon env pull`.
+
+Then run `npm run dev` in `server/` and `npm run dev` in `app/`.
 
 `npm test` in `server/` uses an in-memory PostgreSQL, so it needs no database.

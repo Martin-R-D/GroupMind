@@ -2,7 +2,7 @@
 
 How people sign in to GroupMind and how their chats are saved. Covers the whole `feat/accounts-history` branch: the server, the database, sign-in and the changes in the app and the bridge. The server code is in `server/src/`.
 
-Companion to `accounts-history.md` (short reference) and `adr_002.md` (message format). This document explains the decisions and the order to read the code in.
+Companion to `accounts-history.md` (short reference), `database-model.md` (tables) and `adr_002.md` (message format). This document explains the decisions and the order to read the code in.
 
 ## 1. Requirements
 
@@ -48,16 +48,32 @@ If step 2 fails, the AI is not asked and the person sees "Try again".
 
 ## 3. Architecture pattern
 
-The same ports and adapters idea as in the bridge, but lighter:
+Ports and adapters, as in the bridge (see the `architecture-patterns` skill), but lighter:
 
 | Pattern term | In this code |
 |---|---|
 | Core / use cases | `Chats` in `chats.ts` |
 | Incoming adapter | `app.ts` (HTTP), later Socket.IO |
 | Outgoing side | Drizzle, used directly by `Chats` |
+| Composition root | `main.ts`, the only file that connects everything |
 | Test adapter | PGlite, a real PostgreSQL in memory |
+| Aggregate | A chat with its members and messages. It is locked and deleted as one |
+| Bounded contexts | Accounts (Better Auth) and chats, linked only by the user ID |
 
-There is no repository interface between `Chats` and Drizzle. The rules depend on transactions and row locks, so hiding the database would only add code. Tests swap the database driver instead.
+**Dependency rule:**
+
+```text
+main.ts --> app.ts --> chats.ts --> schema.ts
+               |           |
+               v           v
+         validation.ts  protocol.ts <-- app (types only)
+```
+
+- `chats.ts` never imports Hono, Zod or Better Auth. It gets a user ID and checked input, and throws `ChatError`.
+- `app.ts` does three things per route: check the input, call `Chats`, return the result. It has no SQL.
+- `protocol.ts` imports nothing, so the app can use its types without pulling in server code.
+
+**Where we differ from the pattern on purpose:** there is no repository interface between `Chats` and Drizzle. The rules depend on transactions, row locks and unique keys, and a fake repository in the tests would not have them. The tests swap the database driver instead and run the real SQL.
 
 ## 4. Accounts: `auth.ts`
 
@@ -76,14 +92,11 @@ user --< chat_members >-- chats --< messages
                                       +--> messages
 ```
 
-- `chats` - title and `last_sequence`, the counter for message order.
+- `chats` - the title and the counter for message order.
 - `chat_members` - who is in the chat, their role, and their own AI, model and effort.
-- `messages` - people and AIs in one table. Unique keys do the important work:
-  - `(chat_id, sequence)` - one place per message
-  - `(chat_id, user_id, client_message_id)` - a retry cannot create a second question
-  - `in_reply_to_message_id` - one answer per question
+- `messages` - people and AIs in one table. Unique keys prevent duplicate questions, answers and places.
 
-Migrations are made with `npm run migration` and run when the server starts.
+The full model, with all columns, connections and decisions, is in [`database-model.md`](database-model.md).
 
 ## 6. Rules: `chats.ts`
 
@@ -92,11 +105,32 @@ Migrations are made with `npm run migration` and run when the server starts.
 - **`saveAnswer`** is allowed only for the author of the question. A failed or stopped answer can be replaced, a finished one cannot.
 - **`history`** pages over questions and then adds their answers, so the two are never split.
 
-## 7. HTTP: `app.ts` and `validation.ts`
+## 7. API contract: `app.ts` and `validation.ts`
 
-Every route after `/api/auth/*` needs a session. Input is checked with strict Zod schemas, so an unknown field is an error instead of being ignored.
+All bodies are JSON. Everything except `/api/auth/*` needs `Authorization: Bearer <token>`.
 
-Every failure has one form: `{ ok: false, error: { code, message, retryable } }`. Unexpected errors go to the server log, and the person only sees a general message.
+| Request | Body | Success | Can be repeated |
+|---|---|---|---|
+| `GET /api/chats` | | `ChatSummary[]` | Yes |
+| `PUT /api/chats/:chatId` | `ChatSettings` | 204 | Yes, same result |
+| `DELETE /api/chats/:chatId` | | 204 | The second time gives 404 |
+| `GET /api/chats/:chatId/messages?before=` | | `HistoryPage` | Yes |
+| `POST /api/messages` | `SubmitChatMessage` | `SubmitAccepted` | Yes, by `clientMessageId` |
+| `PUT /api/messages/:messageId/answer` | `Answer` | `ChatMessage` | Yes, same result |
+
+The types are in `protocol.ts`.
+
+Every failure of these routes has one form: `{ ok: false, error: { code, message, retryable } }`.
+
+| `code` | Status | Meaning |
+|---|---|---|
+| `invalid` | 400 | The input breaks the schema |
+| `unauthorized` | 401 | No valid session |
+| `not_found` | 404 | Does not exist, or the person is not in the chat |
+| `conflict` | 409 | Same ID with different content, or the answer is final |
+| `failed` | 500 | Unexpected. Details go only to the server log |
+
+Input is checked with strict Zod schemas, so an unknown field is an error instead of being ignored. Limits: 100,000 characters for a question, 1,000,000 for an answer, 5 MB per request. A larger request gets a plain 413 without the JSON form.
 
 ## 8. The app
 
@@ -133,6 +167,8 @@ It no longer stores chats: `chat-history.ts`, `listChats` and `saveChat` are gon
 - `app/test/state.test.ts` covers the reducer, including server messages to exchanges.
 - `bridge/test/` still uses the fake CLIs.
 
+Checked by hand once: the whole interface in a headless browser with a fake AI, and the server on Neon with a real Claude answer. These checks are not in the repository.
+
 ## 12. Decision log
 
 | # | Decision | Why | Trade-off |
@@ -150,19 +186,35 @@ It no longer stores chats: `chat-history.ts`, `listChats` and `saveChat` are gon
 | 11 | Migrations at start | Nothing to forget | Needs a separate step with several servers |
 | 12 | PGlite for tests | Real SQL, no setup | A few seconds to start |
 
-## 13. Risks and what to revisit
+## 13. Scale and reliability
+
+**Assumptions:** a demo with tens of people, one server, and the free Neon plan (1 GB of storage). None of this was load tested.
+
+- **Storage.** With about 3 KB for a question, its answer and the indexes, 1 GB holds roughly 300,000 questions.
+- **Requests.** One question makes two writes: the question and the answer. The streamed text does not go through the server.
+- **Measured on Neon** from a developer computer, one run: 100 to 350 ms per request and 460 ms to sign up. This is the wait before the AI is asked.
+- **Slowest point.** Writers of one chat wait for each other. Different chats do not.
+- **Neon sleeps** when unused, so the first request after a pause can take longer. Dropped connections are replaced by the pool.
+- **More servers.** The server keeps no chats in memory, so several can run at once. Two things must change first: sign-in limits are counted in memory, and migrations run at start.
+- **If the server is down**, nobody can open or ask anything. The app says so and offers "Try again".
+- **No monitoring yet.** Errors only go to the console.
+- **Caching:** none. Every query uses an index, and the app keeps loaded chats in memory.
+
+## 14. Risks and what to revisit
 
 - **No password reset or email verification.** Needed before real users. Requires an email service.
 - **Server address.** `http://localhost:3000` is built into the app. A hosted server needs HTTPS, `VITE_SERVER_URL`, `BETTER_AUTH_URL` and the `csp` in `tauri.conf.json`.
 - **Attempt limits behind a proxy.** All people would share the address of the proxy. Read the proxy's header there.
 - **Token storage.** Move it to the system keychain if the app ever shows untrusted HTML.
 - **AI memory on a second computer.** The chat is visible, but the AI starts without it until step 5.
+- **One database for everything.** Development uses Neon's `production` branch. Make a `dev` branch before real users join.
+- **Deleting an account** is not possible yet, see `database-model.md`.
 - **Old local chats** (`chat.json`) stay on disk but are not read.
 
-## 14. Reading order for the code
+## 15. Reading order for the code
 
 1. `server/src/protocol.ts` - what the app and the server exchange.
-2. `schema.ts` - the tables.
+2. `schema.ts` - the tables, with `database-model.md` next to it.
 3. `chats.ts` - the rules. The most important file.
 4. `validation.ts`, `app.ts` - the HTTP layer.
 5. `auth.ts`, `database.ts`, `main.ts` - setup.
@@ -170,6 +222,6 @@ It no longer stores chats: `chat-history.ts`, `listChats` and `saveChat` are gon
 7. `app/src/lib/state.ts`, `use-chats.ts` - state and saving.
 8. `server/test/app.test.ts` - the rules as examples.
 
-## 15. How to explain it in one minute
+## 16. How to explain it in one minute
 
 "People sign in with email and password, and a small server saves their chats in PostgreSQL. A question is saved first, then the person's own AI answers on their computer, and the app saves the answer. Question and answer are two linked messages with a server-made order number, so the same tables will work for group chats. Every question has an ID made by the app, so trying again never creates a duplicate. The bridge only runs the AI now. Tests use a real PostgreSQL in memory, so no account is needed."
