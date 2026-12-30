@@ -1,14 +1,12 @@
 // Started by the desktop app: node main.ts <dataDir>. Exits when the app closes stdin.
-import { mkdir } from "node:fs/promises";
-import { ChatHistory } from "./chat-history.ts";
+import { mkdir, rm } from "node:fs/promises";
+import { chatFolder } from "./chat-folder.ts";
 import { ChatSessions } from "./chat-sessions.ts";
 import { ClaudeProvider } from "./claude-provider.ts";
 import { CodexProvider } from "./codex-provider.ts";
 import { readJsonLines } from "./json-lines.ts";
 import type { BridgeCommand, BridgeMessage } from "./protocol.ts";
 import type { ProviderName } from "./provider.ts";
-
-const USER_ID = "local"; // until there are accounts
 
 const dataDir = process.argv[2];
 if (!dataDir) throw new Error("Usage: node main.ts <dataDir>");
@@ -18,7 +16,6 @@ const providers = {
   codex: new CodexProvider(process.env.GROUPMIND_CODEX_PATH),
 };
 const sessions = new ChatSessions(dataDir);
-const history = new ChatHistory(dataDir, USER_ID);
 const running = new Map<string, { chatId: string; controller: AbortController; done: Promise<void> }>();
 
 function post(message: BridgeMessage): void {
@@ -26,9 +23,9 @@ function post(message: BridgeMessage): void {
 }
 
 async function answer(command: BridgeCommand & { type: "send" }, signal: AbortSignal): Promise<void> {
-  const { requestId, chatId, provider, prompt, settings } = command;
+  const { requestId, userId, chatId, provider, prompt, settings } = command;
   try {
-    for await (const event of sessions.send(providers[provider], USER_ID, chatId, prompt, { ...settings, signal })) {
+    for await (const event of sessions.send(providers[provider], userId, chatId, prompt, { ...settings, signal })) {
       post({ type: "event", requestId, event });
     }
   } catch (error) {
@@ -56,13 +53,9 @@ async function stop(chatId?: string): Promise<void> {
 
 async function handle(command: BridgeCommand): Promise<void> {
   switch (command.type) {
-    case "listChats":
-      return post({ type: "chats", chats: await history.list() });
-    case "saveChat":
-      return history.save(command.chat);
     case "deleteChat":
       await stop(command.chatId);
-      return history.delete(command.chatId);
+      return rm(chatFolder(dataDir, command.userId, command.chatId), { recursive: true, force: true, maxRetries: 5 });
     case "listModels":
       void listModels(command.provider); // takes a second, other commands must not wait
       return;

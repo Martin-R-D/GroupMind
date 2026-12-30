@@ -1,10 +1,10 @@
 import { ArrowDown, Menu } from "lucide-react";
 import { cn } from "cn";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Chat } from "../../../bridge/src/protocol.ts";
 import type { LimitWindow } from "../../../bridge/src/limits.ts";
 import type { ModelOption, ModelSettings, ProviderName } from "../../../bridge/src/provider.ts";
 import { PROVIDERS } from "../lib/providers.ts";
+import type { Chat } from "../lib/state.ts";
 import { Composer } from "./Composer.tsx";
 import { ExchangeView } from "./ExchangeView.tsx";
 import { ModelSettingsBar } from "./ModelSettingsBar.tsx";
@@ -13,17 +13,21 @@ import { Button } from "./ui/button.tsx";
 interface Props {
   chat: Chat;
   disconnected: boolean;
+  /** The last change that could not be saved. */
+  notice?: string;
   models: ModelOption[];
   limits: LimitWindow[];
   onOpenSidebar: () => void;
   onSetProvider: (provider: ProviderName) => void;
   onSetModelSettings: (settings: ModelSettings) => void;
+  onLoadHistory: () => void;
   onAsk: (question: string) => void;
   onStop: (exchangeId: string) => void;
 }
 
 export function ChatView(props: Props) {
-  const { chat, disconnected, models, limits, onOpenSidebar, onSetProvider, onSetModelSettings, onAsk, onStop } = props;
+  const { chat, disconnected, notice, models, limits } = props;
+  const { onOpenSidebar, onSetProvider, onSetModelSettings, onLoadHistory, onAsk, onStop } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const last = chat.exchanges.at(-1);
@@ -33,6 +37,20 @@ export function ChatView(props: Props) {
   useLayoutEffect(() => {
     if (following) scroller.current?.scrollTo(0, scroller.current.scrollHeight);
   }, [chat.exchanges, following]);
+
+  // Earlier messages are added above, so the text being read has to stay in place
+  const first = chat.exchanges[0]?.id;
+  const distanceToEnd = useRef(0);
+  useLayoutEffect(() => {
+    const element = scroller.current!;
+    if (!following && distanceToEnd.current) element.scrollTop = element.scrollHeight - distanceToEnd.current;
+    distanceToEnd.current = 0;
+  }, [first]);
+  const loadEarlier = () => {
+    distanceToEnd.current = scroller.current!.scrollHeight - scroller.current!.scrollTop;
+    setFollowing(false);
+    onLoadHistory();
+  };
 
   // Resizing the window or the input must not push the newest text out of view
   useEffect(() => {
@@ -64,7 +82,7 @@ export function ChatView(props: Props) {
         <Button variant="ghost" size="icon" className="sm:hidden" aria-label="Show chats" onClick={onOpenSidebar}>
           <Menu />
         </Button>
-        {last && (
+        {!chat.draft && (
           <>
             <h1 className="font-display min-w-0 truncate text-[15px] font-medium">{chat.title}</h1>
             <span className="text-muted-foreground ml-auto shrink-0 text-sm">{label}</span>
@@ -81,8 +99,9 @@ export function ChatView(props: Props) {
             setFollowing(scrollHeight - scrollTop - clientHeight < 40);
           }}
         >
-          {last ? (
+          {!chat.draft ? (
             <div role="log" aria-label="Messages" className="mx-auto max-w-3xl space-y-8 py-4">
+              <HistoryStatus chat={chat} onLoad={last ? loadEarlier : onLoadHistory} />
               {chat.exchanges.map((exchange) => (
                 <ExchangeView
                   key={exchange.id}
@@ -114,11 +133,16 @@ export function ChatView(props: Props) {
             GroupMind can't reach your AI. Check that Node.js 22.18 or newer is installed, then restart the app.
           </p>
         )}
+        {notice && (
+          <p role="alert" className="text-destructive mb-3 text-sm">
+            {notice}
+          </p>
+        )}
         <Composer
           chatId={chat.id}
           placeholder={`Ask ${label}`}
           answering={answering}
-          disabled={disconnected}
+          disabled={disconnected || (!last && chat.history !== "loaded")}
           onAsk={ask}
           onStop={() => onStop(last!.id)}
         />
@@ -126,6 +150,31 @@ export function ChatView(props: Props) {
       </div>
     </main>
   );
+}
+
+/** Above the messages: loading, a failure, or a button for the earlier ones. */
+function HistoryStatus({ chat, onLoad }: { chat: Chat; onLoad: () => void }) {
+  if (chat.history === "loaded" && !chat.hasEarlier) return null;
+  if (chat.history === "failed") {
+    return (
+      <div role="alert" className="flex flex-wrap items-center justify-center gap-4">
+        <p className="text-destructive">These messages couldn't be loaded.</p>
+        <Button size="sm" onClick={onLoad}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  if (chat.history === "loaded") {
+    return (
+      <div className="text-center">
+        <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={onLoad}>
+          Show earlier messages
+        </Button>
+      </div>
+    );
+  }
+  return <p className="text-muted-foreground text-center text-sm">Loading messages...</p>;
 }
 
 function EmptyChat({ provider, onSetProvider }: Pick<Props, "onSetProvider"> & { provider: ProviderName }) {
