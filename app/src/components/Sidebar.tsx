@@ -1,8 +1,10 @@
-import { Ellipsis, Moon, Plus, Sun } from "lucide-react";
+import { CircleUserRound, Ellipsis, Moon, Plus, Sun } from "lucide-react";
 import { cn } from "cn";
 import { useState } from "react";
-import type { Chat } from "../../../bridge/src/protocol.ts";
+import type { User } from "../../../server/src/protocol.ts";
+import type { Chat, State } from "../lib/state.ts";
 import { applyTheme, savedTheme } from "../lib/theme.ts";
+import { DeleteAccountDialog } from "./DeleteAccountDialog.tsx";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,19 +20,26 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 
 interface Props {
   chats: Chat[];
-  loaded: boolean;
+  list: State["list"];
+  user: User;
   activeId: string;
   open: boolean;
   onClose: () => void;
   onNew: () => void;
   onOpen: (chatId: string) => void;
-  onRename: (chatId: string, title: string) => void;
-  onDelete: (chatId: string) => void;
+  onRename: (chat: Chat, title: string) => void;
+  onDelete: (chat: Chat) => void;
+  onRetryList: () => void;
+  onSignOut: () => void;
+  onDeleteAccount: (password: string) => Promise<void>;
 }
 
-export function Sidebar({ chats, loaded, activeId, open, onClose, onNew, onOpen, onRename, onDelete }: Props) {
+export function Sidebar(props: Props) {
+  const { chats, list, user, activeId, open } = props;
+  const { onClose, onNew, onOpen, onRename, onDelete, onRetryList, onSignOut, onDeleteAccount } = props;
   const [renamingId, setRenamingId] = useState<string>();
   const [deleting, setDeleting] = useState<Chat>();
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   return (
     <>
@@ -55,7 +64,16 @@ export function Sidebar({ chats, loaded, activeId, open, onClose, onNew, onOpen,
         </Button>
 
         <nav aria-label="Chats" className="-mx-1 flex-1 overflow-y-auto px-1">
-          {loaded && chats.length === 0 && (
+          {list === "loading" && <p className="text-muted-foreground px-2 text-sm">Loading chats...</p>}
+          {list === "failed" && (
+            <div role="alert" className="mb-2 px-2 text-sm">
+              <p className="text-destructive mb-2">Your chats couldn't be loaded.</p>
+              <Button size="sm" onClick={onRetryList}>
+                Try again
+              </Button>
+            </div>
+          )}
+          {list === "loaded" && chats.length === 0 && (
             <p className="text-muted-foreground px-2 text-sm">Your chats will be listed here.</p>
           )}
           <ul className="space-y-0.5">
@@ -65,7 +83,7 @@ export function Sidebar({ chats, loaded, activeId, open, onClose, onNew, onOpen,
                   <RenameField
                     title={chat.title}
                     onDone={(title) => {
-                      if (title) onRename(chat.id, title);
+                      if (title) onRename(chat, title);
                       setRenamingId(undefined);
                     }}
                   />
@@ -113,8 +131,25 @@ export function Sidebar({ chats, loaded, activeId, open, onClose, onNew, onOpen,
           </ul>
         </nav>
 
-        <ThemeButton />
+        <div className="flex flex-col">
+          <ThemeButton />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" className="text-muted-foreground justify-start" title={user.email}>
+                <CircleUserRound /> <span className="truncate">{user.name}</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" align="start">
+              <DropdownMenuItem onSelect={onSignOut}>Sign out</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={() => setDeletingAccount(true)}>
+                Delete account
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </aside>
+
+      <DeleteAccountDialog open={deletingAccount} onOpenChange={setDeletingAccount} onDelete={onDeleteAccount} />
 
       <AlertDialog open={!!deleting} onOpenChange={(isOpen) => !isOpen && setDeleting(undefined)}>
         <AlertDialogContent className="bg-panel">
@@ -126,7 +161,7 @@ export function Sidebar({ chats, loaded, activeId, open, onClose, onNew, onOpen,
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep chat</AlertDialogCancel>
-            <AlertDialogAction onClick={() => onDelete(deleting!.id)}>Delete chat</AlertDialogAction>
+            <AlertDialogAction onClick={() => onDelete(deleting!)}>Delete chat</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

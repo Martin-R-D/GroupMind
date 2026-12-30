@@ -48,7 +48,7 @@ Companion to `cli-provider-abstraction.md` (short reference). This document expl
 
 Data flow for one message:
 
-1. App sends `{type:"send", requestId, chatId, provider, prompt, settings}`.
+1. App sends `{type:"send", requestId, userId, chatId, provider, prompt, settings}`.
 2. `main.ts` calls `ChatSessions.send(...)`.
 3. `ChatSessions` finds the chat folder, reads the saved session ID and calls `provider.send(...)`.
 4. The provider starts the CLI, translates its output into common events and yields them.
@@ -229,14 +229,14 @@ initialize + initialized
 - Saves the session ID only after `message.done`, because a failed first turn may not be resumable.
 - On `session_lost`, deletes the file. The error is shown and the next message starts a new session.
 
-`chat-history.ts`: `chat.json` per chat folder (list, save, delete). Saved through a temp file and `rename`, so a crash cannot leave a half-written chat. A damaged chat is skipped, the others still load.
+Chats themselves are saved on the server, see `accounts-history.md`.
 
 ## 10. App protocol and the bridge
 
 `protocol.ts` defines the JSON lines between app and bridge.
 
-Commands (app to bridge): `listChats`, `saveChat`, `deleteChat`, `listModels`, `send`, `cancel`.
-Messages (bridge to app): `chats`, `models`, `event`, `failure`.
+Commands (app to bridge): `deleteChat`, `listModels`, `send`, `cancel`.
+Messages (bridge to app): `models`, `event`, `failure`.
 
 `main.ts`:
 - Started by the app as `node main.ts <dataDir>`. Exits when the app closes stdin.
@@ -244,7 +244,7 @@ Messages (bridge to app): `chats`, `models`, `event`, `failure`.
 - `send` does not block the command loop: it starts the answer and stores its `AbortController` in `running`, keyed by `requestId`. `cancel` aborts that controller.
 - `deleteChat` first stops that chat's running answers, then deletes the folder.
 - `listModels` runs in the background, because it takes about a second.
-- `USER_ID = "local"` until there are accounts.
+- `send` and `deleteChat` carry the ID of the signed-in person.
 
 `chat.ts` is a terminal chat for trying a provider without the app: `npm run chat -- claude`.
 
@@ -283,7 +283,7 @@ There is no automatic retry. The person sees the error and sends the message aga
 | 11 | Save session ID only after `message.done` | A failed first turn may not be resumable | A crash mid-answer loses that turn's session |
 | 12 | One running answer per chat | Prevents two writers on one session | A second message must wait |
 | 13 | Hash IDs for folder names | Safe on every file system | Folders are not human-readable |
-| 14 | Atomic save via temp file and rename | No half-written chat | One extra file operation |
+| 14 | Chats are not stored in the bridge | The server saves them for every computer | Needs a connection |
 | 15 | Normalize limits into windows | Same UI for both AIs | Labels for unknown window lengths are generic |
 | 16 | Bridge as a separate Node process, JSON lines | Simple, language-neutral, easy to test | App and bridge must agree on `protocol.ts` |
 | 17 | Fake CLIs for tests | Fast, no account | Fakes can drift from the real CLIs |
@@ -294,7 +294,7 @@ There is no automatic retry. The person sees the error and sends the message aga
 - **`app-server` is experimental.** If it breaks, the fallback is `codex exec` with whole messages (allowed by the "no token deltas" rule).
 - **Process per message.** If start-up cost matters, keep one process per chat and reuse it. This needs idle timeouts and crash recovery.
 - **No retry or backoff.** Add if transient failures show up.
-- **Single local user.** `USER_ID = "local"`. With accounts and the sync server (see `adr_001.md`), the queue and ordering move to the server, and the bridge stays the local runner of the sender's AI.
+- **Group chat.** With the sync server (see `adr_001.md`), the queue and ordering move to the server, and the bridge stays the local runner of the sender's AI.
 - **Limits** are only displayed. Nothing blocks a send when a limit is near.
 
 ## 15. Reading order for the code
@@ -305,7 +305,7 @@ There is no automatic retry. The person sees the error and sends the message aga
 4. `cli-provider.ts` - the shared loop.
 5. `claude-provider.ts` - the two hooks, model list, hardening.
 6. `json-rpc-client.ts`, then `codex-provider.ts` - the second adapter.
-7. `chat-folder.ts`, `chat-sessions.ts`, `chat-history.ts` - sessions and storage.
+7. `chat-folder.ts`, `chat-sessions.ts` - sessions.
 8. `protocol.ts`, `main.ts` - the app boundary.
 9. `chat.ts` and `test/` - how it is tried and tested.
 

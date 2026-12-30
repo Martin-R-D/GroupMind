@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { readJsonLines } from "../src/json-lines.ts";
-import type { BridgeCommand, Chat } from "../src/protocol.ts";
+import type { BridgeCommand } from "../src/protocol.ts";
 import { launcher } from "./launcher.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "groupmind main-"));
@@ -35,7 +35,7 @@ const init = { type: "system", subtype: "init", session_id: "s1" };
 const text = { type: "stream_event", event: { delta: { type: "text_delta", text: "Hi" } } };
 const result = { type: "result", is_error: false, usage: { input_tokens: 1, output_tokens: 1 } };
 const send = (requestId: string, chatId: string, script: object): BridgeCommand => ({
-  type: "send", requestId, chatId, provider: "claude", prompt: JSON.stringify(script), settings: {},
+  type: "send", requestId, userId: "ivan", chatId, provider: "claude", prompt: JSON.stringify(script), settings: {},
 });
 
 test("streams answers and cancels only the requested one", { timeout: 20_000 }, async () => {
@@ -56,31 +56,19 @@ test("streams answers and cancels only the requested one", { timeout: 20_000 }, 
   await bridge.close();
 });
 
-test("saves, reloads and deletes chats", { timeout: 20_000 }, async () => {
-  const dataDir = join(dir, "history");
-  const chat = (id: string): Chat => ({
-    id, title: "Рила ", provider: "claude", updatedAt: 1,
-    exchanges: [{ id: "e", question: "?", answer: "!", status: "done" }],
-  });
-  const first = startBridge(dataDir);
-  first.post({ type: "saveChat", chat: chat("a") });
-  first.post({ type: "saveChat", chat: chat("b") });
-  await first.close();
+test("deleting a chat stops its answer and removes only its folder", { timeout: 20_000 }, async () => {
+  const dataDir = join(dir, "delete");
+  const bridge = startBridge(dataDir);
+  bridge.post(send("done", "b", { lines: [init, result] }));
+  for (const type of ["session.started", "message.done"]) assert.equal((await bridge.next()).event.type, type);
+  bridge.post(send("r", "a", { lines: [init], hang: true }));
+  assert.equal((await bridge.next()).event.type, "session.started");
+  assert.equal(readdirSync(dataDir).length, 2);
 
-  const second = startBridge(dataDir);
-  second.post({ type: "listChats" });
-  const { chats } = await second.next();
-  assert.deepEqual(chats.sort((x: Chat, y: Chat) => x.id.localeCompare(y.id)), [chat("a"), chat("b")]);
-
-  // Deleting also stops an answer that is still running
-  second.post(send("r", "a", { lines: [init], hang: true }));
-  assert.equal((await second.next()).event.type, "session.started");
-  second.post({ type: "deleteChat", chatId: "a" });
-  assert.equal((await second.next()).event.kind, "cancelled");
-  second.post({ type: "listChats" });
-  assert.deepEqual((await second.next()).chats, [chat("b")]);
+  bridge.post({ type: "deleteChat", userId: "ivan", chatId: "a" });
+  assert.equal((await bridge.next()).event.kind, "cancelled");
+  await bridge.close();
   assert.equal(readdirSync(dataDir).length, 1);
-  await second.close();
 });
 
 test("lists models, and an empty list when the CLI is missing", { timeout: 20_000 }, async () => {

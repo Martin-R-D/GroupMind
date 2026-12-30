@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { initialState, reducer, saveKey, type Action, type State } from "../src/lib/state.ts";
+import { earliestSequence, initialState, reducer, type Action, type State } from "../src/lib/state.ts";
 
 const run = (actions: Action[], state: State = initialState("a")) => actions.reduce(reducer, state);
 const ask = (chatId: string, exchangeId: string, question = "Hi", now = 1): Action => ({
@@ -69,20 +69,61 @@ test("deleting the open chat opens an empty one", () => {
   assert.deepEqual([state.activeId, state.chats.map((c) => c.id)], ["b", ["b"]]);
 });
 
-test("unfinished answers are stopped on load and failed when disconnected", () => {
-  const { chats } = run([ask("a", "1")]);
-  assert.equal(chat(run([{ type: "loaded", chats }], initialState("x")), "a").exchanges[0]!.status, "stopped");
-  assert.equal(run([ask("a", "1"), { type: "disconnected" }]).chats[0]!.exchanges[0]!.status, "error");
+const summary = (id: string, updatedAt = "2026-12-30T10:00:00.000Z") => ({
+  id, title: id, provider: "claude" as const, updatedAt,
+});
+const question = (n: number) => ({
+  author: "human" as const, id: `m${n}`, clientMessageId: `e${n}`, sequence: n, text: `Q${n}`,
+  chatId: "a", userId: "u", createdAt: "", mode: "ask_ai" as const, contextStrategy: "full" as const,
+});
+const answer = (n: number, to: number, changes: object = {}) => ({
+  author: "ai" as const, id: `m${n}`, inReplyToMessageId: `m${to}`, sequence: n, text: `A${to}`,
+  chatId: "a", userId: "u", createdAt: "", provider: "claude" as const, status: "done" as const, errorKind: null, ...changes,
+});
+const history = (messages: any[], hasEarlier = false): Action => ({ type: "history", chatId: "a", page: { messages, hasEarlier } });
+const listed = run([{ type: "listed", chats: [summary("a")] }], initialState("x"));
+
+test("listed chats join the ones that are already here, newest first", () => {
+  const state = run([ask("x", "1", "Hi", Date.parse("2026-12-30T11:00:00Z")), {
+    type: "listed", chats: [summary("a"), summary("b", "2026-12-30T12:00:00.000Z"), summary("x")],
+  }], initialState("x"));
+  assert.deepEqual(state.chats.map((c) => c.id), ["b", "x", "a"]);
+  assert.equal(chat(state, "x").exchanges.length, 1);
+  assert.deepEqual([chat(state, "a").history, chat(state, "a").draft], ["unloaded", false]);
 });
 
-test("chats are saved when asked, answered or renamed, but not for every piece", () => {
-  const asked = run([ask("a", "1")]);
-  const streaming = run([events("1", delta("Hi"))], asked);
-  const done = run([events("1", { type: "message.done", fullText: "Hi", usage: {} })], streaming);
-  const renamed = run([{ type: "rename", chatId: "a", title: "New" }], done);
-  const otherModel = run([{ type: "setModelSettings", chatId: "a", settings: { model: "haiku" } }], renamed);
-  const otherEffort = run([{ type: "setModelSettings", chatId: "a", settings: { effort: "low" } }], otherModel);
-  const keys = [asked, streaming, done, renamed, otherModel, otherEffort].map((s) => saveKey(chat(s, "a")));
-  assert.equal(keys[0], keys[1]);
-  assert.equal(new Set(keys).size, 5);
+test("saved messages become exchanges", () => {
+  const messages = [
+    question(1), answer(2, 1), question(3), answer(4, 3, { status: "error", errorKind: "limit_reached", text: "" }),
+    question(5), answer(6, 5, { status: "error", errorKind: "from_the_future" }), question(7),
+  ];
+  const { exchanges } = chat(run([history(messages)], listed), "a");
+  assert.deepEqual(exchanges.map((e) => [e.id, e.answer, e.status, e.error?.kind]), [
+    ["e1", "A1", "done", undefined],
+    ["e3", "", "error", "limit_reached"],
+    ["e5", "A5", "error", "failed"],
+    ["e7", "", "stopped", undefined], // the app was closed before the answer ended
+  ]);
+});
+
+test("earlier messages are added above without duplicates", () => {
+  const state = run([history([question(3), answer(4, 3)], true)], listed);
+  assert.equal(earliestSequence(chat(state, "a")), 3);
+  const all = chat(run([history([question(1), answer(2, 1), question(3), answer(4, 3)])], state), "a");
+  assert.deepEqual([all.exchanges.map((e) => e.id), all.hasEarlier], [["e1", "e3"], false]);
+});
+
+test("trying a loaded question again keeps its ID, so it is not saved twice", () => {
+  const failedAnswer = answer(2, 1, { status: "error", errorKind: "limit_reached" });
+  const state = run([history([question(1), failedAnswer]), ask("a", "e1", "Q1")], listed);
+  assert.deepEqual(chat(state, "a").exchanges.map((e) => [e.id, e.status]), [["e1", "streaming"]]);
+});
+
+test("an answer that cannot be saved is marked", () => {
+  const state = run([ask("a", "1"), { type: "answerNotSaved", chatId: "a", exchangeId: "1" }]);
+  assert.equal(chat(state, "a").exchanges[0]!.notSaved, true);
+});
+
+test("a running answer fails when the bridge stops", () => {
+  assert.equal(run([ask("a", "1"), { type: "disconnected" }]).chats[0]!.exchanges[0]!.status, "error");
 });

@@ -1,12 +1,38 @@
-import type { Chat, Exchange } from "../../../bridge/src/protocol.ts";
 import type { LimitWindow } from "../../../bridge/src/limits.ts";
-import type { ModelOption, ModelSettings, ProviderEvent, ProviderName } from "../../../bridge/src/provider.ts";
+import type { ErrorKind, ModelOption, ModelSettings, ProviderEvent, ProviderName } from "../../../bridge/src/provider.ts";
+import type { ChatMessage, ChatSettings, ChatSummary, HistoryPage } from "../../../server/src/protocol.ts";
+
+/** A question and the AI answer to it, which are two messages on the server. */
+export interface Exchange {
+  /** Also the clientMessageId of the question. */
+  id: string;
+  /** Place of the question in the chat. Unknown until it is loaded from the server. */
+  sequence?: number;
+  question: string;
+  answer: string;
+  status: "streaming" | "done" | "stopped" | "error";
+  error?: { kind: ErrorKind; message: string };
+  /** The answer is only visible until the app closes. */
+  notSaved?: boolean;
+}
+
+export interface Chat extends ModelSettings {
+  id: string;
+  title: string;
+  provider: ProviderName;
+  updatedAt: number;
+  /** No question yet: not saved and not listed. */
+  draft: boolean;
+  exchanges: Exchange[];
+  history: "unloaded" | "loading" | "loaded" | "failed";
+  hasEarlier: boolean;
+}
 
 export interface State {
-  loaded: boolean;
-  /** The bridge stopped, so nothing can be sent or saved. */
+  list: "loading" | "loaded" | "failed";
+  /** The bridge stopped, so nothing can be asked. */
   disconnected: boolean;
-  /** Newest first. A chat without messages is a draft: not saved and not listed. */
+  /** Newest first. */
   chats: Chat[];
   activeId: string;
   models: Record<ProviderName, ModelOption[]>;
@@ -15,7 +41,13 @@ export interface State {
 }
 
 export type Action =
-  | { type: "loaded"; chats: Chat[] }
+  | { type: "listing" }
+  | { type: "listed"; chats: ChatSummary[] }
+  | { type: "listFailed" }
+  | { type: "historyLoading"; chatId: string }
+  | { type: "history"; chatId: string; page: HistoryPage }
+  | { type: "historyFailed"; chatId: string }
+  | { type: "answerNotSaved"; chatId: string; exchangeId: string }
   | { type: "disconnected" }
   | { type: "newChat"; id: string }
   | { type: "open"; chatId: string }
@@ -28,13 +60,21 @@ export type Action =
   | { type: "events"; events: { requestId: string; event: ProviderEvent }[] };
 
 const draft = (id: string, provider: ProviderName = "claude", settings: ModelSettings = {}): Chat => ({
-  id, provider, ...settings, title: "New chat", updatedAt: 0, exchanges: [],
+  id, provider, ...settings, title: "New chat", updatedAt: 0,
+  draft: true, exchanges: [], history: "loaded", hasEarlier: false,
 });
 
-export const modelSettings = ({ model, effort }: Chat): ModelSettings => ({ model, effort });
+export const modelSettings = ({ model, effort }: ModelSettings): ModelSettings => ({ model, effort });
+
+export const chatSettings = ({ title, provider, model, effort }: ChatSettings): ChatSettings => ({
+  title, provider, model, effort,
+});
+
+/** Earlier history starts before this. */
+export const earliestSequence = (chat: Chat) => chat.exchanges.find((exchange) => exchange.sequence)?.sequence;
 
 export const initialState = (draftId: string): State => ({
-  loaded: false,
+  list: "loading",
   disconnected: false,
   chats: [draft(draftId)],
   activeId: draftId,
@@ -44,12 +84,32 @@ export const initialState = (draftId: string): State => ({
 
 export function reducer(state: State, action: Action): State {
   switch (action.type) {
-    case "loaded": {
-      // An answer cannot still be running if the app was closed in the meantime
-      const chats = action.chats.map((chat) => settle(chat, { status: "stopped" }));
-      const drafts = state.chats.filter((chat) => chat.exchanges.length === 0);
-      return { ...state, loaded: true, chats: [...drafts, ...chats].sort((a, b) => b.updatedAt - a.updatedAt) };
+    case "listing":
+      return { ...state, list: "loading" };
+    case "listFailed":
+      return { ...state, list: "failed" };
+    case "listed": {
+      // Chats that are already here can be newer, for example with a question that was just asked
+      const known = new Set(state.chats.map((chat) => chat.id));
+      const listed = action.chats.filter((chat) => !known.has(chat.id)).map(fromSummary);
+      return { ...state, list: "loaded", chats: sortChats([...state.chats, ...listed]) };
     }
+    case "historyLoading":
+      return updateChat(state, action.chatId, (chat) => ({ ...chat, history: "loading" }));
+    case "historyFailed":
+      return updateChat(state, action.chatId, (chat) => ({ ...chat, history: "failed" }));
+    case "history":
+      return updateChat(state, action.chatId, (chat) => {
+        const known = new Set(chat.exchanges.map((exchange) => exchange.id));
+        const earlier = toExchanges(action.page.messages).filter((exchange) => !known.has(exchange.id));
+        const { hasEarlier } = action.page;
+        return { ...chat, history: "loaded", hasEarlier, exchanges: [...earlier, ...chat.exchanges] };
+      });
+    case "answerNotSaved":
+      return updateChat(state, action.chatId, (chat) => ({
+        ...chat,
+        exchanges: chat.exchanges.map((e) => (e.id === action.exchangeId ? { ...e, notSaved: true } : e)),
+      }));
     case "disconnected": {
       const error = { kind: "failed" as const, message: "The connection to the AI was lost." };
       return {
@@ -59,7 +119,7 @@ export function reducer(state: State, action: Action): State {
       };
     }
     case "newChat": {
-      const existing = state.chats.find((chat) => chat.exchanges.length === 0);
+      const existing = state.chats.find((chat) => chat.draft);
       if (existing) return { ...state, activeId: existing.id };
       const open = state.chats.find((chat) => chat.id === state.activeId);
       const chat = open ? draft(action.id, open.provider, modelSettings(open)) : draft(action.id);
@@ -88,23 +148,48 @@ export function reducer(state: State, action: Action): State {
         };
         return {
           ...chat,
-          title: chat.exchanges.length === 0 ? titleFrom(action.question) : chat.title,
+          draft: false,
+          title: chat.draft ? titleFrom(action.question) : chat.title,
           updatedAt: action.now,
           // Asking again after an error replaces the failed attempt
-          exchanges: [...chat.exchanges.filter((e) => !isFailedAttempt(e, action.question, chat)), exchange],
+          exchanges: [...chat.exchanges.filter((e) => e !== failedAttempt(chat, action.question)), exchange],
         };
       });
-      return { ...next, chats: next.chats.toSorted((a, b) => b.updatedAt - a.updatedAt) };
+      return { ...next, chats: sortChats(next.chats) };
     }
     case "events":
       return action.events.reduce(applyEvent, state);
   }
 }
 
-/** Changes only when there is something new to save, not with every piece of a streaming answer. */
-export function saveKey(chat: Chat): string {
-  const last = chat.exchanges.at(-1);
-  return JSON.stringify([chat.title, chat.updatedAt, modelSettings(chat), last?.id, last?.status]);
+const sortChats = (chats: Chat[]) => chats.toSorted((a, b) => b.updatedAt - a.updatedAt);
+
+const fromSummary = (chat: ChatSummary): Chat => ({
+  ...chat, updatedAt: Date.parse(chat.updatedAt), draft: false, exchanges: [], history: "unloaded", hasEarlier: false,
+});
+
+const ERROR_KINDS: readonly string[] = ["not_installed", "not_logged_in", "limit_reached", "session_lost"];
+
+function toExchanges(messages: ChatMessage[]): Exchange[] {
+  const answers = new Map(messages.flatMap((m) => (m.author === "ai" ? [[m.inReplyToMessageId, m] as const] : [])));
+  return messages.flatMap((message) => {
+    if (message.author !== "human") return [];
+    const answer = answers.get(message.id);
+    const exchange: Exchange = {
+      id: message.clientMessageId,
+      sequence: message.sequence,
+      question: message.text,
+      answer: answer?.text ?? "",
+      // Without an answer the app was closed before the AI finished
+      status: answer?.status ?? "stopped",
+    };
+    if (answer?.status === "error") {
+      exchange.error = ERROR_KINDS.includes(answer.errorKind!)
+        ? { kind: answer.errorKind as ErrorKind, message: "" }
+        : { kind: "failed", message: "The AI couldn't answer." };
+    }
+    return [exchange];
+  });
 }
 
 function applyEvent(state: State, { requestId, event }: { requestId: string; event: ProviderEvent }): State {
@@ -144,15 +229,17 @@ function settle(chat: Chat, changes: Partial<Exchange>): Chat {
   return { ...chat, exchanges: [...chat.exchanges.slice(0, -1), { ...chat.exchanges.at(-1)!, ...changes }] };
 }
 
-function isFailedAttempt(exchange: Exchange, question: string, chat: Chat): boolean {
-  return exchange === chat.exchanges.at(-1) && exchange.status === "error" && exchange.question === question;
+/** The last exchange, if it failed and the same question is asked again. */
+export function failedAttempt(chat: Chat, question: string): Exchange | undefined {
+  const last = chat.exchanges.at(-1);
+  return last?.status === "error" && last.question === question ? last : undefined;
 }
 
 function updateChat(state: State, chatId: string, update: (chat: Chat) => Chat): State {
   return { ...state, chats: state.chats.map((chat) => (chat.id === chatId ? update(chat) : chat)) };
 }
 
-function titleFrom(question: string): string {
+export function titleFrom(question: string): string {
   const line = question.trim().split("\n")[0]!;
   if (line.length <= 40) return line;
   const cut = line.slice(0, 40);

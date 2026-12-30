@@ -1,8 +1,8 @@
 import { cn } from "cn";
 import { memo, useState } from "react";
-import type { Exchange } from "../../../bridge/src/protocol.ts";
 import type { ProviderName } from "../../../bridge/src/provider.ts";
 import { PROVIDERS } from "../lib/providers.ts";
+import type { Exchange } from "../lib/state.ts";
 import { Markdown } from "./Markdown.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -27,6 +27,11 @@ export const ExchangeView = memo(function ExchangeView({ exchange, provider, onR
         {status === "streaming" && !answer && <span className="caret ml-0" role="img" aria-label="Thinking" />}
         {status === "done" && !answer && <p className="text-muted-foreground">{label} gave an empty answer.</p>}
         {status === "stopped" && <p className="text-muted-foreground mt-2 text-sm">Stopped</p>}
+        {exchange.notSaved && (
+          <p className="text-destructive mt-2 text-sm">
+            This answer couldn't be saved. Copy it if you need it later.
+          </p>
+        )}
         {error && (
           <div role="alert" className={cn("flex flex-wrap items-center gap-x-4 gap-y-2", answer && "mt-3")}>
             <p className="text-destructive min-w-0 flex-1 basis-60 wrap-anywhere">{errorText(provider, error)}</p>
